@@ -22,9 +22,12 @@ func rgb(_ r: Int, _ g: Int, _ b: Int) -> NSColor {
 }
 
 // 地形贴图：高度分层设色 + 山体阴影 + 省界
-func mapTexture() -> CGImage? {
-    let ramp: [(Double, [Double])] = [(0, [168, 200, 140]), (0.1, [196, 212, 148]), (0.25, [226, 208, 148]),
+func mapTexture(_ style: Int = 0) -> CGImage? {
+    let inkRamp: [(Double, [Double])] = [(0, [238, 230, 208]), (0.25, [216, 208, 188]), (0.55, [160, 156, 142]), (1, [80, 82, 78])]
+    let toonRamp: [(Double, [Double])] = [(0, [150, 218, 120]), (0.15, [184, 226, 118]), (0.4, [250, 214, 120]), (0.7, [222, 160, 104]), (1, [255, 255, 255])]
+    let terrainRamp: [(Double, [Double])] = [(0, [168, 200, 140]), (0.1, [196, 212, 148]), (0.25, [226, 208, 148]),
         (0.45, [205, 170, 120]), (0.7, [170, 140, 118]), (1, [246, 244, 240])]
+    let ramp = style == 1 ? inkRamp : style == 2 ? toonRamp : terrainRamp
     var px = [UInt8](repeating: 255, count: HGW * HGH * 4)
     for j in 0..<HGH {
         for i in 0..<HGW {

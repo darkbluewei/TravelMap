@@ -1,4 +1,5 @@
 import SceneKit
+import SwiftUI
 import AppKit
 
 private func add(_ parent: SCNNode, _ g: SCNGeometry, _ color: NSColor,
@@ -33,13 +34,32 @@ struct Figure {
     private var limbs: [SCNNode] = []
     private var rides: [String: SCNNode] = [:]
 
-    init() {
-        let skin = rgb(255, 214, 176), shirt = rgb(28, 63, 148), hair = rgb(90, 61, 43)
+    init(_ look: Look) {
+        let skin = rgb(255, 214, 176), shirt = NSColor(look.shirt), hair = NSColor(look.hair)
         root.addChildNode(person)
         _ = add(person, SCNCapsule(capRadius: 0.13, height: 0.36), shirt, 0, 0.4, 0)
         _ = add(person, SCNSphere(radius: 0.17), skin, 0, 0.72, 0)
         _ = add(person, SCNSphere(radius: 0.175), hair, 0, 0.76, -0.035)
-        _ = add(person, SCNCylinder(radius: 0.15, height: 0.08), rgb(229, 72, 77), 0, 0.91, 0)
+        if look.style == 0 { _ = add(person, SCNCylinder(radius: 0.15, height: 0.08), rgb(229, 72, 77), 0, 0.91, 0) }
+        if look.style == 2 { _ = add(person, box(0.34, 0.36, 0.1), hair, 0, 0.6, -0.14) }
+        if !look.chest.isEmpty {
+            let t = SCNText(string: String(look.chest.prefix(10)), extrusionDepth: 0.2)
+            t.font = NSFont.boldSystemFont(ofSize: 10)
+            let n = add(person, t, .white, 0, 0.4, 0.14)
+            let (lo, hi) = n.boundingBox
+            let k = min(0.008, 0.24 / max(1, hi.x - lo.x))
+            n.pivot = SCNMatrix4MakeTranslation((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, 0)
+            n.scale = SCNVector3(k, k, k)
+        }
+        if look.pet > 0 {
+            let fur = look.pet == 1 ? rgb(196, 138, 80) : rgb(150, 150, 158)
+            _ = add(person, box(0.14, 0.14, 0.26), fur, 0.38, 0.14, -0.1)
+            _ = add(person, SCNSphere(radius: 0.1), fur, 0.38, 0.27, 0.06)
+            for x: CGFloat in [0.32, 0.44] {
+                _ = add(person, SCNPyramid(width: 0.05, height: look.pet == 1 ? 0.06 : 0.1, length: 0.04), fur, x, 0.34, 0.06)
+                _ = add(person, box(0.04, 0.1, 0.04), fur, x, 0.05, -0.1)
+            }
+        }
         for x: CGFloat in [-0.06, 0.06] { _ = add(person, SCNSphere(radius: 0.022), .black, x, 0.73, 0.163) }
         let parts: [(CGFloat, CGFloat, NSColor)] = [(-0.07, 0.28, .darkGray), (0.07, 0.28, .darkGray),
                                                      (0.17, 0.52, skin), (-0.17, 0.52, skin)]

@@ -1,5 +1,6 @@
 import SwiftUI
 import SceneKit
+import UniformTypeIdentifiers
 
 struct Leg { let path: [SCNVector3]; let mode: String; let km: Double; let from, to: Int; let walk: Double }
 
@@ -19,13 +20,30 @@ final class Store: ObservableObject {
     @Published var showCost = false
     @Published var budget = false
     @Published var view = 0
+    @Published var mapStyle = 0 { didSet { terrain.geometry?.firstMaterial?.diffuse.contents = mapTexture(mapStyle) } }
+    @Published var season = 0 { didSet { applySeason() } }
+    @Published var look = Look() { didSet { dress() } }
+    private var photo: NSImage?
+    private let terrain = terrainNode()
+    @Published var music = 0 { didSet { synth.style = music } }
+    @Published var muted = false { didSet { synth.muted = muted } }
+    @Published var sfx = true { didSet { synth.sfxOn = sfx } }
+    @Published var aspect = 0
+    @Published var watermark = ""
+    @Published var recording = false
+    let synth = Synth()
+    private let player = Player()
+    private var recorder: Recorder?
+    private var lastArrived = -1
+    private var finished = false
+    private var tail = 0
     @Published var saved: [String: Trip] = [:]
 
     let scene = SCNScene()
     let camera = SCNNode()
     private let routes = SCNNode()
     private let avatar = SCNNode()
-    private var figure = Figure()
+    private var figure = Figure(Look())
     private var focus = SCNVector3(0, 0, 0)
     private var zoom: CGFloat = 45
     private var stops: [Stop] = []
@@ -35,7 +53,7 @@ final class Store: ObservableObject {
 
     init() {
         scene.background.contents = NSColor(red: 0.87, green: 0.94, blue: 0.92, alpha: 1)
-        scene.rootNode.addChildNode(terrainNode())
+        scene.rootNode.addChildNode(terrain)
         avatar.addChildNode(figure.root); avatar.isHidden = true
         let sun = SCNNode(); sun.light = SCNLight(); sun.light?.type = .directional
         sun.light?.castsShadow = true; sun.light?.shadowRadius = 4
@@ -58,6 +76,7 @@ final class Store: ObservableObject {
     }
 
     func play() {
+        if recording { return }
         let r = parseStops(rows)
         if let e = r.error { message = e; return }
         for k in 1..<r.stops.count where region(r.stops[k].city) != region(r.stops[k - 1].city) && r.stops[k].mode != "plane" {
@@ -113,11 +132,15 @@ final class Store: ObservableObject {
         }
         makeStats()
         avatar.isHidden = false
+        applySeason()
+        synth.reset(); lastArrived = -1; finished = false
+        player.start(synth)
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.tick(1.0 / 60) }
     }
 
     private func tick(_ dt: Double) {
+        if finished { return }
         time += dt
         var t = time
         for leg in legs {
@@ -134,6 +157,8 @@ final class Store: ObservableObject {
                 avatar.position = p
                 avatar.eulerAngles.y = atan2(b.x - a.x, b.z - a.z)
                 figure.show(leg.mode, phase: time * 9)
+                synth.mood = 1; synth.ride = leg.mode
+                synth.bpm = leg.mode == "car" ? 100 : leg.mode == "train" ? 112 : 124
                 follow(p, CGFloat(min(18, max(6, leg.km / 110))))
                 let from = stops[leg.from], to = stops[leg.to]
                 let icon = leg.mode == "plane" ? "✈️" : leg.mode == "car" ? "🚗" : "🚆"
@@ -146,7 +171,8 @@ final class Store: ObservableObject {
         }
         let last = stops.count - 1
         if t < 1.8 * stops[last].stay { arrive(last, at: legs[legs.count - 1].path.last!); return }
-        timer?.invalidate()
+        finished = true; synth.mood = 3
+        if !recording { timer?.invalidate() }
         overview()
     }
 
@@ -161,6 +187,8 @@ final class Store: ObservableObject {
 
     private func arrive(_ k: Int, at p: SCNVector3) {
         let s = stops[k]
+        synth.mood = 2; synth.ride = nil
+        if lastArrived != k { lastArrived = k; if k > 0 { synth.chime() } }
         avatar.position = p
         avatar.eulerAngles.y = 0
         figure.show(nil, phase: 0)
@@ -228,6 +256,73 @@ final class Store: ObservableObject {
         message = "行程文字已复制"
     }
 
+    private func dress() {
+        figure.root.removeFromParentNode()
+        figure = Figure(look)
+        avatar.addChildNode(figure.root)
+    }
+
+    private func applySeason() {
+        var month = season
+        if month == 0 { month = stops.first.map { Calendar.current.component(.month, from: $0.date) } ?? 7 }
+        let q = month == 12 || month < 3 ? 0 : month < 6 ? 1 : month < 9 ? 2 : 3
+        let tint = [rgb(225, 236, 248), rgb(235, 255, 225), rgb(255, 255, 255), rgb(255, 222, 180)][q]
+        terrain.geometry?.firstMaterial?.multiply.contents = tint
+        scene.background.contents = [rgb(233, 241, 245), rgb(232, 243, 234), rgb(227, 240, 234), rgb(244, 236, 220)][q]
+    }
+
+    func addPhoto() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        if panel.runModal() == .OK, let url = panel.url, let image = NSImage(contentsOf: url) {
+            photo = image; message = "照片已添加，下次生成明信片会带上它"
+        }
+    }
+
+    func export(_ kind: PostKind) {
+        if stops.count < 2 { message = "请先点“开始旅行”，播放结束后（看到全图）生成效果最好"; return }
+        let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
+        renderer.scene = scene; renderer.pointOfView = camera
+        let map = renderer.snapshot(atTime: 0, with: CGSize(width: 1400, height: 1440), antialiasingMode: .multisampling4X)
+        let image = makePage(kind, title: title, stops: stops, km: legs.reduce(0) { $0 + $1.km },
+                             current: min(max(0, lastArrived), stops.count - 1), map: map, photo: photo)
+        if savePNG(image, kind.rawValue) { message = "已保存" + kind.rawValue }
+    }
+
+    func record() {
+        if recording { return }
+        if let e = parseStops(rows).error { message = e; return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = (title.isEmpty ? "旅行动画" : title) + ".mp4"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        play()
+        if !message.isEmpty { return }
+        timer?.invalidate(); player.stop()
+        let sizes = [CGSize(width: 1280, height: 800), CGSize(width: 720, height: 1280),
+                     CGSize(width: 1280, height: 720), CGSize(width: 960, height: 960)]
+        do { recorder = try Recorder(url: url, size: sizes[aspect], scene: scene, camera: camera) }
+        catch { message = "无法录制：\(error.localizedDescription)"; return }
+        recording = true; tail = 0; message = "正在录制，请稍候…"
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { [weak self] _ in self?.recordFrame() }
+    }
+
+    private func recordFrame() {
+        guard let r = recorder else { return }
+        if r.failed { timer?.invalidate(); recording = false; message = "录制失败"; return }
+        if !r.ready { return }
+        tick(1.0 / Double(Recorder.fps))
+        if finished { tail += 1 }
+        r.append(samples: synth.render(44100 / Recorder.fps), header: "\(route)\n\(date)  \(day)", info: info,
+                 mark: watermark.isEmpty ? "地图旅行动画 3D" : watermark)
+        if tail >= 3 * Recorder.fps {
+            timer?.invalidate(); recorder = nil
+            r.finish { [weak self] ok in
+                self?.recording = false
+                self?.message = ok ? "视频已保存" : "录制失败"
+            }
+        }
+    }
+
     func save() {
         let name = title.isEmpty ? "行程\(saved.count + 1)" : title
         saved[name] = Trip(t: title, r: rows)
@@ -290,6 +385,15 @@ struct ExtrasView: View {
                 }
                 Button("📝 复制行程文字") { s.copyText() }
             }
+            Picker("音乐", selection: $s.music) {
+                Text("轻快流行").tag(0); Text("民谣").tag(1); Text("钢琴").tag(2); Text("中国风").tag(3)
+            }
+            HStack { Toggle("静音", isOn: $s.muted); Toggle("交通音效", isOn: $s.sfx) }
+            Picker("视频画幅", selection: $s.aspect) {
+                Text("默认").tag(0); Text("竖屏 9:16").tag(1); Text("横屏 16:9").tag(2); Text("方形 1:1").tag(3)
+            }
+            TextField("水印（默认：地图旅行动画 3D）", text: $s.watermark)
+            Button(s.recording ? "录制中…" : "🎬 录制视频") { s.record() }.disabled(s.recording)
             Picker("视角", selection: $s.view) {
                 Text("默认").tag(0); Text("低角度跟随").tag(1); Text("高空俯瞰").tag(2); Text("侧面远景").tag(3)
             }
@@ -355,6 +459,7 @@ struct ContentView: View {
                     Button("📥 导入分享码") { s.readCode() }
                 }
                 ExtrasView(s: s)
+                LookView(s: s)
                 Text(s.message).foregroundColor(.red)
             }
             .textFieldStyle(.roundedBorder)
