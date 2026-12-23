@@ -1,0 +1,19 @@
+name: Build macOS App
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          APP=TravelMap.app/Contents
+          mkdir -p $APP/MacOS $APP/Resources
+          swiftc -O -parse-as-library -target arm64-apple-macos13 Sources/*.swift -o arm
+          swiftc -O -parse-as-library -target x86_64-apple-macos13 Sources/*.swift -o x86
+          lipo -create arm x86 -output $APP/MacOS/TravelMap
+          cp Data/* $APP/Resources/
+          cp Info.plist $APP/
+          codesign --force -s - TravelMap.app
+          ditto -c -k --keepParent TravelMap.app TravelMap.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: TravelMap, path: TravelMap.zip }
