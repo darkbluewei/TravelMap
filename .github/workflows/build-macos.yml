@@ -11,7 +11,7 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: read
-      artifacts: write
+      actions: write
 
     steps:
       - name: Checkout repository
@@ -41,7 +41,7 @@ jobs:
 
           cp Info.plist "$APP/Contents/Info.plist"
           if [ -d Data ]; then
-            cp -R Data/* "$APP/Contents/Resources/" 2>/dev/null || true
+            cp -R Data/. "$APP/Contents/Resources/"
           fi
 
           codesign --force --deep -s - "$APP"
