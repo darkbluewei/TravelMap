@@ -6,12 +6,16 @@ on:
     branches:
       - main
 
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 10
     permissions:
       contents: read
-      actions: write
 
     steps:
       - name: Checkout repository
@@ -19,7 +23,7 @@ jobs:
 
       - name: Build macOS Universal App
         run: |
-          set -e
+          set -euo pipefail
           APP="TravelMap.app"
           rm -rf "$APP" TravelMap.zip
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -52,3 +56,4 @@ jobs:
         with:
           name: TravelMap-macOS
           path: TravelMap.zip
+          if-no-files-found: error
