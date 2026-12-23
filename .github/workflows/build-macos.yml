@@ -1,59 +1,19 @@
-name: Build macOS Universal App
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
-concurrency:
-  group: build-macos-${{ github.ref }}
-  cancel-in-progress: true
-
+name: Build macOS App
+on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Build macOS Universal App
-        run: |
-          set -euo pipefail
-          APP="TravelMap.app"
-          rm -rf "$APP" TravelMap.zip
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-
-          swiftc -O -parse-as-library \
-            -target arm64-apple-macosx14.0 \
-            -framework SwiftUI -framework MapKit \
-            Sources/*.swift \
-            -o TravelMap_arm64
-
-          swiftc -O -parse-as-library \
-            -target x86_64-apple-macosx14.0 \
-            -framework SwiftUI -framework MapKit \
-            Sources/*.swift \
-            -o TravelMap_x86_64
-
-          lipo -create TravelMap_arm64 TravelMap_x86_64 -output "$APP/Contents/MacOS/TravelMap"
-          rm -f TravelMap_arm64 TravelMap_x86_64
-
-          cp Info.plist "$APP/Contents/Info.plist"
-          if [ -d Data ]; then
-            cp -R Data/. "$APP/Contents/Resources/"
-          fi
-
-          codesign --force --deep -s - "$APP"
-          zip -r -y TravelMap.zip "$APP"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: TravelMap-macOS
-          path: TravelMap.zip
-          if-no-files-found: error
+      - uses: actions/checkout@v4
+      - run: |
+          APP=TravelMap.app/Contents
+          mkdir -p $APP/MacOS $APP/Resources
+          swiftc -O -parse-as-library -target arm64-apple-macos13 Sources/*.swift -o arm
+          swiftc -O -parse-as-library -target x86_64-apple-macos13 Sources/*.swift -o x86
+          lipo -create arm x86 -output $APP/MacOS/TravelMap
+          cp Data/* $APP/Resources/
+          cp Info.plist $APP/
+          codesign --force -s - TravelMap.app
+          ditto -c -k --keepParent TravelMap.app TravelMap.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: TravelMap, path: TravelMap.zip }
