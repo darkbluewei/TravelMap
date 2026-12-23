@@ -25,6 +25,9 @@ final class Store: ObservableObject {
     let camera = SCNNode()
     private let routes = SCNNode()
     private let avatar = SCNNode()
+    private var figure = Figure()
+    private var focus = SCNVector3(0, 0, 0)
+    private var zoom: CGFloat = 45
     private var stops: [Stop] = []
     private var legs: [Leg] = []
     private var time = 0.0
@@ -33,15 +36,16 @@ final class Store: ObservableObject {
     init() {
         scene.background.contents = NSColor(red: 0.87, green: 0.94, blue: 0.92, alpha: 1)
         scene.rootNode.addChildNode(terrainNode())
-        let body = ball(0.14, .systemBlue), head = ball(0.11, .systemOrange)
-        body.position.y = 0.16; head.position.y = 0.38
-        avatar.addChildNode(body); avatar.addChildNode(head); avatar.isHidden = true
+        avatar.addChildNode(figure.root); avatar.isHidden = true
         let sun = SCNNode(); sun.light = SCNLight(); sun.light?.type = .directional
+        sun.light?.castsShadow = true; sun.light?.shadowRadius = 4
+        sun.light?.shadowMapSize = CGSize(width: 2048, height: 2048)
+        sun.light?.shadowColor = NSColor.black.withAlphaComponent(0.35)
         sun.eulerAngles = SCNVector3(-0.9, 0.5, 0)
         let amb = SCNNode(); amb.light = SCNLight(); amb.light?.type = .ambient; amb.light?.intensity = 450
         camera.camera = SCNCamera(); camera.camera?.zFar = 500
         for n in [routes, avatar, sun, amb, camera] { scene.rootNode.addChildNode(n) }
-        look(SCNVector3(0, 0, 0), 45)
+        look(focus, 45)
         if let d = UserDefaults.standard.data(forKey: "mt_trips"),
            let t = try? JSONDecoder().decode([String: Trip].self, from: d) { saved = t }
     }
@@ -88,15 +92,15 @@ final class Store: ObservableObject {
             }
             let days = s.date.timeIntervalSince(stops[k - 1].date) / 86400
             legs.append(Leg(path: path, mode: s.mode, km: km, from: k - 1, to: k, walk: min(9, 4 + days * 0.5)))
-            let color: NSColor = s.mode == "plane" ? .systemRed : s.mode == "car" ? .systemOrange : .systemBlue
-            for p in stride(from: 0, to: path.count, by: 2) {
-                let dot = ball(0.045, color); dot.position = path[p]; routes.addChildNode(dot)
+            let color: NSColor = s.mode == "plane" ? rgb(229, 72, 77) : s.mode == "car" ? rgb(255, 122, 69) : rgb(40, 100, 210)
+            for i in 1..<path.count where s.mode != "plane" || i % 3 != 0 {
+                if let seg = tube(path[i - 1], path[i], 0.045, color) { routes.addChildNode(seg) }
             }
         }
         for s in stops {
             let c = DB.cities[s.city]!
-            let pin = ball(0.12, .systemRed); pin.position = point(c.lng, c.lat, lift: 0.1)
-            let l = label(s.city); l.position = point(c.lng, c.lat, lift: 0.6)
+            let pin = landmark(DB.types[s.city] ?? "pin"); pin.position = point(c.lng, c.lat)
+            let l = label(s.city); l.position = point(c.lng, c.lat, lift: 1.3)
             routes.addChildNode(pin); routes.addChildNode(l)
         }
         for s in stops {
@@ -128,7 +132,9 @@ final class Store: ObservableObject {
                 let a = leg.path[i], b = leg.path[i + 1], u = CGFloat(f - Double(i))
                 let p = SCNVector3(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u)
                 avatar.position = p
-                look(p, CGFloat(min(22, max(6, leg.km / 90))))
+                avatar.eulerAngles.y = atan2(b.x - a.x, b.z - a.z)
+                figure.show(leg.mode, phase: time * 9)
+                follow(p, CGFloat(min(18, max(6, leg.km / 110))))
                 let from = stops[leg.from], to = stops[leg.to]
                 let icon = leg.mode == "plane" ? "✈️" : leg.mode == "car" ? "🚗" : "🚆"
                 route = "\(from.city) \(icon) \(to.city)"
@@ -144,10 +150,21 @@ final class Store: ObservableObject {
         overview()
     }
 
+    private func follow(_ p: SCNVector3, _ d: CGFloat) {
+        focus.x += (p.x - focus.x) * 0.08
+        focus.y += (p.y - focus.y) * 0.08
+        focus.z += (p.z - focus.z) * 0.08
+        zoom += (d - zoom) * 0.04
+        avatar.scale = SCNVector3(zoom / 9, zoom / 9, zoom / 9)
+        look(focus, zoom)
+    }
+
     private func arrive(_ k: Int, at p: SCNVector3) {
         let s = stops[k]
         avatar.position = p
-        look(p, 7)
+        avatar.eulerAngles.y = 0
+        figure.show(nil, phase: 0)
+        follow(p, 6)
         route = "到达 \(s.city)"
         show(s.date)
         var lines: [String] = []
@@ -160,6 +177,9 @@ final class Store: ObservableObject {
         let c = stops.map { DB.cities[$0.city]! }
         let lng = c.map { $0.lng }, lat = c.map { $0.lat }
         let span = max(lng.max()! - lng.min()!, (lat.max()! - lat.min()!) * 1.6)
+        SCNTransaction.begin()
+        SCNTransaction.animationDuration = 1.8
+        defer { SCNTransaction.commit() }
         look(point((lng.max()! + lng.min()!) / 2, (lat.max()! + lat.min()!) / 2), CGFloat(max(18, span * 1.1)))
         let km = Int(legs.reduce(0) { $0 + $1.km })
         route = "旅程结束 · \(stops.count) 站 · 约 \(km) 公里"
@@ -293,7 +313,7 @@ struct ContentView: View {
 
     var map: some View {
         ZStack(alignment: .topLeading) {
-            SceneView(scene: s.scene, pointOfView: s.camera, options: [.rendersContinuously])
+            SceneView(scene: s.scene, pointOfView: s.camera, options: [.rendersContinuously], antialiasingMode: .multisampling4X)
             VStack(alignment: .leading) {
                 Text(s.route)
                 Text(s.date).font(.title.bold()).foregroundColor(.orange)

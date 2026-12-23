@@ -19,6 +19,14 @@ enum DB {
         }
         return d
     }()
+    static let types: [String: String] = {
+        var d: [String: String] = [:]
+        for l in text("types") {
+            let a = l.components(separatedBy: ":")
+            if a.count == 2 { d[a[0]] = a[1] }
+        }
+        return d
+    }()
     static let cards: [String: Card] = {
         var d: [String: Card] = [:]
         for l in text("cards") {
