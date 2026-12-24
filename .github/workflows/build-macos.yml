@@ -2,7 +2,7 @@ name: Build macOS App
 on: [push, workflow_dispatch]
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -12,6 +12,12 @@ jobs:
           swiftc -O -parse-as-library -target x86_64-apple-macos13 Sources/*.swift -o x86
           lipo -create arm x86 -output $APP/MacOS/TravelMap
           cp Data/* $APP/Resources/
+          mkdir icon.iconset
+          for s in 16 32 128 256 512; do
+            sips -z $s $s icon.png --out icon.iconset/icon_${s}x${s}.png
+            sips -z $((s*2)) $((s*2)) icon.png --out icon.iconset/icon_${s}x${s}@2x.png
+          done
+          iconutil -c icns icon.iconset -o $APP/Resources/icon.icns
           cp Info.plist $APP/
           codesign --force -s - TravelMap.app
           ditto -c -k --keepParent TravelMap.app TravelMap.zip
