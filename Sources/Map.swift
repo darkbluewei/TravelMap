@@ -50,7 +50,7 @@ func mapTexture(_ style: Int, _ q: Int) -> CGImage? {
         [[226, 232, 234], [232, 237, 240], [238, 240, 242], [228, 229, 232], [240, 243, 247], [255, 255, 255]],
         [[196, 230, 174], [210, 236, 180], [228, 236, 184], [226, 218, 184], [214, 202, 188], [248, 248, 246]],
         [[164, 208, 150], [184, 216, 154], [220, 222, 162], [224, 204, 160], [206, 186, 166], [244, 242, 238]],
-        [[232, 210, 156], [236, 204, 142], [232, 190, 132], [216, 170, 128], [196, 166, 148], [246, 242, 238]]]
+        [[190, 208, 150], [214, 208, 146], [230, 196, 134], [206, 168, 128], [178, 158, 144], [236, 234, 232]]]
     let stops: [Double] = [0, 0.1, 0.25, 0.45, 0.7, 1]
     let terrainRamp: [(Double, [Double])] = stops.enumerated().map { ($0.element, seasonColors[q][$0.offset]) }
     let ramp = style == 1 ? inkRamp : style == 2 ? toonRamp : terrainRamp
@@ -84,6 +84,15 @@ func mapTexture(_ style: Int, _ q: Int) -> CGImage? {
     for r in chinaRings { ctx.addLines(between: pts(r)); ctx.closePath() }
     ctx.clip()
     ctx.draw(small, in: CGRect(x: 0, y: 0, width: 3900, height: 2280))
+    // 田野和植被的细碎色斑，让大地不再是一整片色块
+    var seed = 9
+    func rnd() -> CGFloat { seed = seed * 16807 % 2147483647; return CGFloat(seed) / 2147483647 }
+    let tones = [rgb(96, 140, 80), rgb(255, 244, 200), rgb(150, 116, 80)]
+    for i in 0..<26000 {
+        ctx.setFillColor(tones[i % 3].withAlphaComponent(0.04 + rnd() * 0.07).cgColor)
+        let s = 4 + rnd() * 16
+        ctx.fillEllipse(in: CGRect(x: rnd() * 3900, y: rnd() * 2280, width: s, height: s * 0.6))
+    }
     ctx.restoreGState()
     ctx.setStrokeColor(rgb(140, 128, 110).withAlphaComponent(0.55).cgColor)
     ctx.setLineWidth(1.6)

@@ -3,27 +3,34 @@ import SceneKit
 // 岩石山峰：带起伏的岩体和雪顶
 func peak(_ radius: CGFloat, _ height: CGFloat, _ seed: Int) -> SCNNode {
     let rows = 9, sides = 20
-    var v: [SCNVector3] = [], rock: [Int32] = [], snow: [Int32] = []
+    var v: [SCNVector3] = [], nor: [SCNVector3] = [], colors: [Float] = [], idx: [Int32] = []
     for j in 0...rows {
         let t = CGFloat(j) / CGFloat(rows)
         for i in 0..<sides {
             let a = CGFloat(i) / CGFloat(sides) * 2 * .pi
-            let noise = 1 + 0.22 * sin(a * 3 + CGFloat(seed)) + 0.13 * sin(a * 7 + CGFloat(j) * 1.7 + CGFloat(seed))
-            let r = radius * pow(1 - t, 1.25) * noise
+            let noise = 1 + 0.14 * sin(a * 3 + CGFloat(seed)) + 0.07 * sin(a * 5 + CGFloat(j) * 0.9 + CGFloat(seed))
+            let r = radius * pow(1 - t, 1.3) * noise
             v.append(SCNVector3(cos(a) * r, height * t, sin(a) * r))
+            let len = sqrt(height * height + radius * radius)
+            nor.append(SCNVector3(cos(a) * height / len, radius / len, sin(a) * height / len))
+            let edge = 0.62 + 0.08 * Float(sin(Double(a) * 5 + Double(seed)))
+            colors += Float(t) > edge ? [0.97, 0.98, 1] : Float(t) > 0.32 ? [0.60, 0.63, 0.62] : [0.45, 0.62, 0.42]
         }
     }
     for j in 0..<rows {
         for i in 0..<sides {
             let a = Int32(j * sides + i), b = Int32(j * sides + (i + 1) % sides)
             let c = a + Int32(sides), d = b + Int32(sides)
-            if j >= rows * 2 / 3 { snow += [a, c, b, b, c, d] } else { rock += [a, c, b, b, c, d] }
+            idx += [a, c, b, b, c, d]
         }
     }
-    let g = SCNGeometry(sources: [SCNGeometrySource(vertices: v)],
-        elements: [SCNGeometryElement(indices: rock, primitiveType: .triangles), SCNGeometryElement(indices: snow, primitiveType: .triangles)])
-    g.materials = [mat(hex(0x8fa58c), shine: 0.05), mat(hex(0xf6f8fa))]
-    g.materials.forEach { $0.isDoubleSided = true; $0.lightingModel = .lambert }
+    let paint = SCNGeometrySource(data: colors.withUnsafeBufferPointer { Data(buffer: $0) }, semantic: .color,
+        vectorCount: v.count, usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
+    let g = SCNGeometry(sources: [SCNGeometrySource(vertices: v), SCNGeometrySource(normals: nor), paint],
+                        elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
+    let m = mat(.white, shine: 0.05)
+    m.isDoubleSided = true
+    g.materials = [m]
     return SCNNode(geometry: g)
 }
 
@@ -32,20 +39,37 @@ func ambienceNode() -> SCNNode {
     let root = SCNNode()
     var seed = 77
     func rnd() -> CGFloat { seed = seed * 16807 % 2147483647; return CGFloat(seed) / 2147483647 }
-    for _ in 0..<22 {
-        let cloud = SCNNode()
-        for k in 0..<6 {
-            let s = SCNSphere(radius: 0.35 + rnd() * 0.35)
-            s.segmentCount = 16
-            let puff = add(cloud, s, .white, CGFloat(k) * 0.45 - 1.1, rnd() * 0.2, rnd() * 0.5)
-            puff.scale = SCNVector3(1, 0.55, 0.8)
-        }
-        cloud.opacity = 0.62
+    let clouds = SCNNode(); clouds.name = "clouds"; root.addChildNode(clouds)
+    let shapes = (0..<3).map { cloudImage(.white, 0.5, $0) }
+    let shades = (0..<3).map { cloudImage(hex(0x34465a), 0.16, $0) }
+    func flatMaterial(_ image: NSImage) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = image
+        m.writesToDepthBuffer = false
+        m.isDoubleSided = true
+        return m
+    }
+    for i in 0..<16 {
+        let w = 3 + rnd() * 3, group = SCNNode()
+        let top = SCNPlane(width: w, height: w / 2)
+        top.materials = [flatMaterial(shapes[i % 3])]
+        let cloud = SCNNode(geometry: top)
+        cloud.position.y = 6
+        cloud.constraints = [SCNBillboardConstraint()]
         cloud.castsShadow = false
-        cloud.position = SCNVector3(rnd() * 66 - 34, 5 + rnd() * 2, rnd() * 34 - 16)
-        let span = 5 + rnd() * 5
-        cloud.runAction(.repeatForever(.sequence([.moveBy(x: span, y: 0, z: 0, duration: 60), .moveBy(x: -span, y: 0, z: 0, duration: 60)])))
-        root.addChildNode(cloud)
+        let under = SCNPlane(width: w, height: w / 2)
+        under.materials = [flatMaterial(shades[i % 3])]
+        let shadow = SCNNode(geometry: under)
+        shadow.position = SCNVector3(0.8, 0.95, -0.5)
+        shadow.eulerAngles.x = -.pi / 2
+        shadow.castsShadow = false
+        shadow.renderingOrder = 20
+        group.addChildNode(cloud); group.addChildNode(shadow)
+        group.position = SCNVector3(rnd() * 66 - 34, 0, rnd() * 34 - 16)
+        let span = 6 + rnd() * 6
+        group.runAction(.repeatForever(.sequence([.moveBy(x: span, y: 0, z: 0, duration: 70), .moveBy(x: -span, y: 0, z: 0, duration: 70)])))
+        clouds.addChildNode(group)
     }
     let sea: [(Double, Double)] = [(123, 37), (124.5, 33), (124, 29), (122, 24.5), (118, 21), (113, 19), (108, 18), (130, 35), (129, 27), (135, 39)]
     for (i, q) in sea.enumerated() {

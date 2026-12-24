@@ -130,81 +130,10 @@ struct Forest {
 
 func hex(_ v: Int) -> NSColor { rgb(v >> 16 & 255, v >> 8 & 255, v & 255) }
 
-// 彩纸、尾烟和季节飘落物。由时间线逐帧驱动，录制时也一致
-final class Effects {
-    private struct Bit { let node: SCNNode; var v: SCNVector3; var life: CGFloat; let gravity: CGFloat }
-    let root = SCNNode()
-    private var bits: [Bit] = []
-    private let flakes = SCNNode()
-    private var fall: CGFloat = 0
-
-    init() { root.addChildNode(flakes) }
-
-    private func spawn(_ color: NSColor, _ size: CGFloat, _ p: SCNVector3, _ v: SCNVector3, _ life: CGFloat, _ g: CGFloat) {
-        let box = SCNBox(width: size, height: size, length: size, chamferRadius: size * 0.3)
-        box.firstMaterial?.diffuse.contents = color
-        let n = SCNNode(geometry: box); n.position = p
-        root.addChildNode(n)
-        bits.append(Bit(node: n, v: v, life: life, gravity: g))
-    }
-    func burst(_ p: SCNVector3, _ s: CGFloat) {
-        for i in 0..<48 {
-            let a = CGFloat.random(in: 0...6.28), sp = CGFloat.random(in: 1...3.2) * s
-            spawn(hex([0xf5b3c4, 0xf4b942, 0x7fcf6a, 0x5ec8f2, 0xe57373, 0xb39ddb][i % 6]), 0.11 * s,
-                  SCNVector3(p.x, p.y + 0.8 * s, p.z),
-                  SCNVector3(cos(a) * sp, CGFloat.random(in: 3...6) * s, sin(a) * sp), 2, 6 * s)
-        }
-    }
-    func puff(_ p: SCNVector3, _ s: CGFloat, _ mode: String) {
-        spawn(mode == "car" ? hex(0xd9c7a0) : .white, 0.14 * s, p,
-              SCNVector3(CGFloat.random(in: -0.3...0.3) * s, 0.5 * s, CGFloat.random(in: -0.3...0.3) * s), 0.8, 0)
-    }
-    func setSeason(_ q: Int) {
-        flakes.childNodes.forEach { $0.removeFromParentNode() }
-        if q == 2 { return }
-        let g: SCNGeometry = q == 0 ? SCNSphere(radius: 0.028)
-            : SCNBox(width: 0.075, height: 0.006, length: 0.048, chamferRadius: 0.003)
-        g.firstMaterial?.diffuse.contents = [NSColor.white, hex(0xf3b8c8), .white, hex(0xd99a5b)][q]
-        g.firstMaterial?.lightingModel = .constant
-        for _ in 0..<100 {
-            let n = SCNNode(geometry: g)
-            n.position = SCNVector3(CGFloat.random(in: -8...8), CGFloat.random(in: 0...6), CGFloat.random(in: -7...7))
-            flakes.addChildNode(n)
-        }
-    }
-    func update(_ dt: CGFloat, around p: SCNVector3, scale s: CGFloat) {
-        for i in bits.indices {
-            bits[i].life -= dt
-            bits[i].v.y -= bits[i].gravity * dt
-            let n = bits[i].node, v = bits[i].v
-            n.position = SCNVector3(n.position.x + v.x * dt, n.position.y + v.y * dt, n.position.z + v.z * dt)
-            n.eulerAngles.x += 6 * dt
-            n.opacity = min(1, max(0, bits[i].life * 2))
-        }
-        bits.filter { $0.life <= 0 }.forEach { $0.node.removeFromParentNode() }
-        bits.removeAll { $0.life <= 0 }
-        fall += dt
-        flakes.position = p
-        flakes.scale = SCNVector3(s, s, s)
-        for (i, n) in flakes.childNodes.enumerated() {
-            n.position.y -= dt * 0.8
-            n.eulerAngles = SCNVector3(fall + CGFloat(i), fall * 0.7, CGFloat(i))
-            n.position.x += sin(fall * 1.5 + CGFloat(i)) * dt * 0.4
-            if n.position.y < 0 { n.position.y = 6 }
-        }
-    }
-}
-
 // 河流、山脉、地名（坐标与网页版一致）
 func sceneryNode() -> SCNNode {
     let root = SCNNode()
-    for r in rings("rivers") {
-        for i in 1..<r.pts.count {
-            if let seg = tube(point(r.pts[i - 1].0, r.pts[i - 1].1, lift: 0.05), point(r.pts[i].0, r.pts[i].1, lift: 0.05), 0.07, hex(0x4fa8d8)) {
-                root.addChildNode(seg)
-            }
-        }
-    }
+    root.addChildNode(riverNode())
     for line in DB.text("mountains") {
         let v = line.split(separator: ",").compactMap { Double($0) }
         if v.count != 4 { continue }

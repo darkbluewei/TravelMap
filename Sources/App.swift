@@ -29,6 +29,7 @@ final class Store: ObservableObject {
     private let terrain = terrainNode()
     private let world = worldNode(), scenery = sceneryNode()
     private let ambience = ambienceNode()
+    private var cineYaw: CGFloat = 0, cineTarget: CGFloat = 0
     var labels = baseLabels
     var labelVersion = 0
     @Published var showNames = true { didSet { refreshLabels() } }
@@ -72,7 +73,7 @@ final class Store: ObservableObject {
     @Published var stationTimes: [Double] = []
     @Published var paused = false
     @Published var rate = 1.0
-    @Published var hour = 14.0 { didSet { applyLight() } }
+    @Published var hour = 15.5 { didSet { applyLight() } }
     let clock = PlayClock()
     private let sunNode = SCNNode(), ambNode = SCNNode()
     private var camH: CGFloat = 42, camB: CGFloat = 16
@@ -91,6 +92,14 @@ final class Store: ObservableObject {
         let sun = sunNode, amb = ambNode
         sun.light = SCNLight(); sun.light?.type = .directional
         amb.light = SCNLight(); amb.light?.type = .ambient
+        sun.light?.castsShadow = true
+        sun.light?.shadowMode = .forward
+        sun.light?.shadowMapSize = CGSize(width: 4096, height: 4096)
+        sun.light?.shadowSampleCount = 16
+        sun.light?.shadowRadius = 4
+        sun.light?.shadowBias = 6
+        sun.light?.maximumShadowDistance = 60
+        sun.light?.shadowColor = NSColor.black.withAlphaComponent(0.3)
         camera.camera = SCNCamera(); camera.camera?.zFar = 500
         for n in [routes, avatar, sun, amb, camera] { scene.rootNode.addChildNode(n) }
         camera.camera?.fieldOfView = 48
@@ -98,6 +107,20 @@ final class Store: ObservableObject {
         applyCamera()
         for n in [world, scenery, forest.root, effects.root, ambience] { scene.rootNode.addChildNode(n) }
         terrain.renderingOrder = 10
+        terrain.castsShadow = false
+        world.castsShadow = false
+        // 专门接收阴影的透明地表
+        if let ground = terrain.geometry?.copy() as? SCNGeometry {
+            let m = SCNMaterial()
+            m.lightingModel = .shadowOnly
+            m.writesToDepthBuffer = false
+            ground.materials = [m]
+            let catcher = SCNNode(geometry: ground)
+            catcher.position.y = 0.006
+            catcher.renderingOrder = 11
+            catcher.castsShadow = false
+            scene.rootNode.addChildNode(catcher)
+        }
         scene.fogStartDistance = 100; scene.fogEndDistance = 320
         applyLight()
         applySeason()
@@ -171,11 +194,21 @@ final class Store: ObservableObject {
             let mark = SCNNode(); mark.position = point(c.lng, c.lat)
             let base = SCNCylinder(radius: 0.46, height: 0.05)
             base.firstMaterial?.diffuse.contents = NSColor.white
+            var away = CGPoint.zero
+            for other in stops where other.city != s.city {
+                let q = DB.cities[other.city]!
+                let dx = (c.lng - q.lng) * 0.85, dz = q.lat - c.lat
+                let d2 = max(0.3, dx * dx + dz * dz)
+                away.x += CGFloat(dx / d2); away.y += CGFloat(dz / d2)
+            }
+            let len = max(0.0001, hypot(away.x, away.y))
+            let offset = SCNVector3(away.x / len * 1.0, 0, away.y / len * 1.0)
+            base.firstMaterial?.diffuse.contents = NSColor(red: 0.62, green: 0.74, blue: 0.5, alpha: 1)
             let plinth = SCNNode(geometry: base)
-            plinth.position = SCNVector3(-0.75, 0, -0.45)
+            plinth.position = offset
             mark.addChildNode(plinth)
             let model = landmark(DB.types[s.city] ?? "pin")
-            model.position = SCNVector3(-0.75, 0.03, -0.45)
+            model.position = SCNVector3(offset.x, 0.03, offset.z)
             mark.addChildNode(model)
             mark.scale = SCNVector3(0, 0, 0)
             routes.addChildNode(mark); marks.append(mark)
@@ -242,7 +275,7 @@ final class Store: ObservableObject {
                 figure.show(leg.mode, phase: time * 9, bank: turn)
                 synth.mood = 1; synth.ride = leg.mode
                 synth.bpm = leg.mode == "car" ? 100 : leg.mode == "train" ? 112 : 124
-                if Int(time * 60) % 5 == 0 { effects.puff(p, zs, leg.mode) }
+                effects.puff(p, zs, leg.mode)
                 // 网页版的跟随镜头：长途中段拉高，目光略超前
                 let len = leg.cum.last!
                 let tt = min(1, max(0, (len - 8) / 22))
@@ -255,7 +288,8 @@ final class Store: ObservableObject {
                 let fx = p.x + dx / dq * lead, fz = p.z + dz / dq * lead
                 let target = SCNVector3(fx + ((start.x + end.x) / 2 - fx) * blend, p.y * (1 - blend),
                                         fz + ((start.z + end.z) / 2 - fz) * blend)
-                aim(target, height * 0.85, height * 0.6, dt)
+                cineTarget = (end.x >= start.x ? -1 : 1) * CGFloat(sin(Double.pi * w)) * 0.45
+                aim(target, height * 0.78, height * 0.66, dt)
                 let from = stops[leg.from], to = stops[leg.to]
                 route = "\(modeIcon[leg.mode] ?? "") \(from.city) → \(to.city)"
                 show(Date(timeInterval: to.date.timeIntervalSince(from.date) * e, since: from.date))
@@ -272,6 +306,7 @@ final class Store: ObservableObject {
         let last = stops.count - 1
         if t < 3.4 * stops[last].stay { arrive(last, legs[last - 1].path.last!, zoomFactor(legs[last - 1]), dt); return }
         synth.mood = 3; synth.ride = nil
+        cineTarget = CGFloat(sin(time * 0.25)) * 0.12
         let c = stops.map { DB.cities[$0.city]! }
         let lng = c.map { $0.lng }, lat = c.map { $0.lat }
         let span = max((lng.max()! - lng.min()!) * 0.85, (lat.max()! - lat.min()!) * 1.4) + 6
@@ -313,7 +348,9 @@ final class Store: ObservableObject {
         figure.show(nil, phase: 0, bank: 0)
         let hop = time - arrivedAt
         if hop < 0.7 { avatar.position.y += CGFloat(sin(hop / 0.7 * .pi)) * 0.5 * zs }
-        aim(SCNVector3(p.x, 0.4 * zs, p.z), 6.2 * zs, 6 * zs, dt)
+        aim(SCNVector3(p.x, 0.4 * zs, p.z), 4.6 * zs, 7 * zs, dt)
+        // 到站后绕着人物缓慢环绕
+        cineTarget = -0.4 + CGFloat(min(4, time - arrivedAt)) * 0.2
         route = "到达 \(s.city)"
         show(s.date)
         var lines: [String] = []
@@ -341,6 +378,8 @@ final class Store: ObservableObject {
         let v: (CGFloat, CGFloat) = [(1, 1), (0.45, 0.8), (1.8, 0.6), (0.35, 1.7)][view]
         let k = CGFloat(1 - exp(-dt * 2.4))
         focus = SCNVector3(focus.x + (target.x - focus.x) * k, focus.y + (target.y - focus.y) * k, focus.z + (target.z - focus.z) * k)
+        cineYaw += (cineTarget - cineYaw) * k
+        ambience.childNode(withName: "clouds", recursively: false)?.opacity = min(1, max(0, (camH - 7) / 14))
         camH += (height * v.0 - camH) * k
         camB += (back * v.1 - camB) * k
         applyCamera()
@@ -399,7 +438,8 @@ final class Store: ObservableObject {
                 list.append(MapLabel(text: n, pos: point(c.lng, c.lat), kind: 0))
             }
         }
-        labels = showNames ? list + baseLabels : list
+        let taken = Set(list.map { $0.text })
+        labels = showNames ? list + baseLabels.filter { $0.kind != 3 || !taken.contains($0.text) } : list
         labelVersion += 1
     }
 
@@ -411,8 +451,8 @@ final class Store: ObservableObject {
         let dist = sqrt(camH * camH + camB * camB) * userZoom
         let pitch = min(1.5, max(0.12, atan2(camH, camB) + userPitch))
         let c = SCNVector3(focus.x + pan.x, focus.y, focus.z + pan.y)
-        camera.position = SCNVector3(c.x + sin(userYaw) * cos(pitch) * dist, c.y + sin(pitch) * dist,
-                                     c.z + cos(userYaw) * cos(pitch) * dist)
+        camera.position = SCNVector3(c.x + sin(userYaw + cineYaw) * cos(pitch) * dist, c.y + sin(pitch) * dist,
+                                     c.z + cos(userYaw + cineYaw) * cos(pitch) * dist)
         camera.look(at: c)
         updateMarks()
     }
@@ -422,7 +462,7 @@ final class Store: ObservableObject {
             let depth = -camera.convertPosition(m.position, from: nil).z
             let age = time - arrivedAt
             let bounce: CGFloat = k == lastArrived && age < 0.6 ? CGFloat(1 + 0.3 * sin(age / 0.6 * .pi)) : 1
-            let s = k <= lastArrived ? max(0.01, depth) * 0.068 * bounce : 0
+            let s = k <= lastArrived ? max(0.01, depth) * 0.056 * bounce : 0
             m.scale = SCNVector3(s, s, s)
         }
     }
@@ -434,7 +474,7 @@ final class Store: ObservableObject {
         pan.y += (dx * sin(userYaw) - dy * cos(userYaw)) * k
         applyCamera()
     }
-    func resetCamera() { userZoom = 1; userYaw = 0; userPitch = 0; pan = .zero; applyCamera() }
+    func resetCamera() { cineYaw = 0; cineTarget = 0; userZoom = 1; userYaw = 0; userPitch = 0; pan = .zero; applyCamera() }
 
     func applyLight() {
         let day = max(0, sin((hour - 6) / 12 * Double.pi))

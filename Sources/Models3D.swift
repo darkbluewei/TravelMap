@@ -72,11 +72,6 @@ struct Figure {
         let skin = rgb(255, 216, 184), shirt = NSColor(look.shirt), hair = NSColor(look.hair)
         let pants = rgb(52, 62, 84), white = NSColor.white, dark = rgb(38, 30, 28)
         root.addChildNode(person)
-        let shadow = add(root, rod(0.34, 0.004), NSColor.black, 0, 0.005, 0)
-        shadow.geometry?.firstMaterial?.lightingModel = .constant
-        shadow.opacity = 0.18
-        shadow.name = "shadow"
-
         // 身体、衣领、纽扣、背包
         add(person, pill(0.125, 0.36), shirt, 0, 0.42, 0).scale = SCNVector3(1, 1, 0.82)
         add(person, rod(0.128, 0.05), dark, 0, 0.29, 0).scale = SCNVector3(1, 1, 0.82)
@@ -246,7 +241,6 @@ struct Figure {
         let seat: [String: (CGFloat, CGFloat)] = ["car": (0.19, -0.1), "train": (0.36, -0.05), "plane": (0.24, -0.12)]
         let at = mode.flatMap { seat[$0] } ?? (0, 0)
         person.position = SCNVector3(0, at.0, at.1)
-        root.childNode(withName: "shadow", recursively: false)?.isHidden = mode == "plane"
         for (k, r) in rides { r.isHidden = k != mode }
         for w in wheels { w.eulerAngles.x = CGFloat(phase * 1.4) }
         tail?.eulerAngles.y = CGFloat(sin(phase * 1.3)) * 0.6

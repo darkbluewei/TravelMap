@@ -107,6 +107,7 @@ struct HUDView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(s.route).font(.system(size: 15, weight: .semibold))
+            if s.date != "—" {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(s.date).font(.system(size: 32, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.gradient).contentTransition(.numericText())
@@ -115,6 +116,7 @@ struct HUDView: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.primary.opacity(0.1)).frame(width: 240, height: 5)
                 Capsule().fill(Theme.gradient).frame(width: 240 * CGFloat(min(1, max(0, s.progress))), height: 5)
+            }
             }
         }
         .padding(18).glass()
