@@ -28,11 +28,12 @@ final class Store: ObservableObject {
     private var photo: NSImage?
     private let terrain = terrainNode()
     private let world = worldNode(), scenery = sceneryNode()
+    private let ambience = ambienceNode()
     var labels = baseLabels
     var labelVersion = 0
     @Published var showNames = true { didSet { refreshLabels() } }
     @Published var showTrees = true { didSet { forest.root.isHidden = !showTrees } }
-    @Published var showScenery = true { didSet { scenery.isHidden = !showScenery } }
+    @Published var showScenery = true { didSet { scenery.isHidden = !showScenery; ambience.isHidden = !showScenery } }
     private var current: Date?
     private var shownQuarter = -1
     @Published var showFalling = true { didSet { applySeason() } }
@@ -95,7 +96,7 @@ final class Store: ObservableObject {
         camera.camera?.fieldOfView = 48
         focus = SCNVector3(-1, 0, 0)
         applyCamera()
-        for n in [world, scenery, forest.root, effects.root] { scene.rootNode.addChildNode(n) }
+        for n in [world, scenery, forest.root, effects.root, ambience] { scene.rootNode.addChildNode(n) }
         terrain.renderingOrder = 10
         scene.fogStartDistance = 100; scene.fogEndDistance = 320
         applyLight()
@@ -170,8 +171,12 @@ final class Store: ObservableObject {
             let mark = SCNNode(); mark.position = point(c.lng, c.lat)
             let base = SCNCylinder(radius: 0.46, height: 0.05)
             base.firstMaterial?.diffuse.contents = NSColor.white
-            mark.addChildNode(SCNNode(geometry: base))
-            mark.addChildNode(landmark(DB.types[s.city] ?? "pin"))
+            let plinth = SCNNode(geometry: base)
+            plinth.position = SCNVector3(-0.75, 0, -0.45)
+            mark.addChildNode(plinth)
+            let model = landmark(DB.types[s.city] ?? "pin")
+            model.position = SCNVector3(-0.75, 0.03, -0.45)
+            mark.addChildNode(model)
             mark.scale = SCNVector3(0, 0, 0)
             routes.addChildNode(mark); marks.append(mark)
             for name in s.via {
@@ -308,7 +313,7 @@ final class Store: ObservableObject {
         figure.show(nil, phase: 0, bank: 0)
         let hop = time - arrivedAt
         if hop < 0.7 { avatar.position.y += CGFloat(sin(hop / 0.7 * .pi)) * 0.5 * zs }
-        aim(SCNVector3(p.x, 0.4 * zs, p.z), 9 * zs, 7.5 * zs, dt)
+        aim(SCNVector3(p.x, 0.4 * zs, p.z), 6.2 * zs, 6 * zs, dt)
         route = "到达 \(s.city)"
         show(s.date)
         var lines: [String] = []
@@ -417,7 +422,7 @@ final class Store: ObservableObject {
             let depth = -camera.convertPosition(m.position, from: nil).z
             let age = time - arrivedAt
             let bounce: CGFloat = k == lastArrived && age < 0.6 ? CGFloat(1 + 0.3 * sin(age / 0.6 * .pi)) : 1
-            let s = k <= lastArrived ? max(0.01, depth) * 0.042 * bounce : 0
+            let s = k <= lastArrived ? max(0.01, depth) * 0.068 * bounce : 0
             m.scale = SCNVector3(s, s, s)
         }
     }

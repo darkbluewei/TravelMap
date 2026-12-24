@@ -66,17 +66,23 @@ private func inside(_ x: Double, _ y: Double, _ w: [(Double, Double)]) -> Bool {
 // 种树：随机数和密度规则沿用网页版
 struct Forest {
     let root = SCNNode()
-    private var crowns: [SCNGeometry] = []
+    private var crowns: [SCNMaterial] = []
 
     init() {
         var seed = 20240
         func rnd() -> Double { seed = seed * 16807 % 2147483647; return Double(seed) / 2147483647 }
         let groups = (0..<5).map { _ in SCNNode() }, trunks = SCNNode()
-        let cones = (0..<5).map { _ in SCNSphere(radius: 0.13) }
-        let trunk = SCNCylinder(radius: 0.035, height: 0.18)
-        trunk.firstMaterial?.diffuse.contents = rgb(139, 90, 43)
-        cones.forEach { $0.segmentCount = 10 }
-        trunk.radialSegmentCount = 5
+        let leaves = (0..<5).map { _ in mat(.white, shine: 0.08) }
+        let balls = leaves.map { m -> SCNGeometry in
+            let s = SCNSphere(radius: 0.12); s.segmentCount = 10; s.materials = [m]; return s
+        }
+        let pines = leaves.map { m -> SCNGeometry in
+            let c = SCNCone(topRadius: 0, bottomRadius: 0.15, height: 0.22); c.radialSegmentCount = 9; c.materials = [m]; return c
+        }
+        let trunk = SCNCylinder(radius: 0.028, height: 0.18)
+        trunk.materials = [mat(rgb(139, 90, 43), shine: 0.05)]
+        trunk.radialSegmentCount = 6
+        crowns = leaves
         let cities = DB.cities.values.map { ($0.lng, $0.lat) }
         var total = 0
         for ring in chinaRings {
@@ -90,11 +96,20 @@ struct Forest {
                 let x = x0 + rnd() * (x1 - x0), y = y0 + rnd() * (y1 - y0)
                 if !inside(x, y, ring.pts) || cities.contains(where: { pow(($0.0 - x) * 0.85, 2) + pow($0.1 - y, 2) < 1 }) { continue }
                 let s = CGFloat(0.7 + rnd() * 0.7), p = point(x, y)
-                let c = SCNNode(geometry: cones[total % 5]), t = SCNNode(geometry: trunk)
-                c.scale = SCNVector3(s, s, s); t.scale = c.scale
-                c.position = SCNVector3(p.x, p.y + 0.27 * s, p.z)
+                let t = SCNNode(geometry: trunk)
+                t.scale = SCNVector3(s, s, s)
                 t.position = SCNVector3(p.x, p.y + 0.09 * s, p.z)
-                groups[total % 5].addChildNode(c); trunks.addChildNode(t)
+                trunks.addChildNode(t)
+                let g = total % 5
+                let parts: [(CGFloat, CGFloat, CGFloat)] = total % 3 == 0 ? [(0, 0.22, 1.1), (0, 0.33, 0.85), (0, 0.43, 0.6)]
+                    : [(0, 0.27, 1), (0.08, 0.22, 0.72), (-0.07, 0.23, 0.66), (0.01, 0.37, 0.7)]
+                for part in parts {
+                    let c = SCNNode(geometry: total % 3 == 0 ? pines[g] : balls[g])
+                    let k = s * part.2
+                    c.scale = SCNVector3(k, k, k)
+                    c.position = SCNVector3(p.x + part.0 * s, p.y + part.1 * s, p.z)
+                    groups[g].addChildNode(c)
+                }
                 count -= 1; total += 1
             }
         }
@@ -102,7 +117,6 @@ struct Forest {
             let flat = g.flattenedClone()
             root.addChildNode(flat)
         }
-        crowns = root.childNodes.prefix(5).compactMap { $0.geometry }
         season(2)
     }
 
@@ -110,7 +124,7 @@ struct Forest {
     func season(_ q: Int) {
         let palette = [[0xeef3f4, 0xdbe6e8, 0xf8fafb, 0xb5cdc0, 0xe4ecee], [0x9fd08c, 0xb5dc9a, 0xf2c6d0, 0xf8dde4, 0xa8d498],
                        [0x86bd7c, 0x97c98a, 0xa9d197, 0x7db57a, 0x9ccc8c], [0xe0ac6e, 0xd79064, 0xeac77c, 0xc99472, 0xb3c78f]][q]
-        for (i, g) in crowns.enumerated() { g.firstMaterial?.diffuse.contents = hex(palette[i % 5]) }
+        for (i, m) in crowns.enumerated() { m.diffuse.contents = hex(palette[i % 5]) }
     }
 }
 
@@ -195,22 +209,10 @@ func sceneryNode() -> SCNNode {
         let v = line.split(separator: ",").compactMap { Double($0) }
         if v.count != 4 { continue }
         let p = point(v[0], v[1]), k = CGFloat(v[2])
-        for (dx, scale) in [(CGFloat(0), CGFloat(1)), (0.55, 0.65), (-0.5, 0.55)] {
-            let h = k * scale
-            let cone = SCNCone(topRadius: 0, bottomRadius: 0.55 * h, height: h)
-            cone.radialSegmentCount = 7
-            cone.firstMaterial?.diffuse.contents = hex(0xa9bfae)
-            let n = SCNNode(geometry: cone)
-            n.position = SCNVector3(p.x + dx * k, p.y + h / 2, p.z)
+        for (dx, dz, scale, seed) in [(CGFloat(0), CGFloat(0), CGFloat(1), 2), (0.6, 0.15, 0.68, 5), (-0.55, 0.2, 0.6, 9), (0.15, 0.45, 0.45, 4)] {
+            let n = peak(0.6 * k * scale, k * scale * 1.15, seed + Int(v[0]))
+            n.position = SCNVector3(p.x + dx * k, p.y - 0.02, p.z + dz * k)
             root.addChildNode(n)
-            if v[3] > 0 {
-                let cap = SCNCone(topRadius: 0, bottomRadius: 0.17 * h, height: 0.3 * h)
-                cap.radialSegmentCount = 7
-                cap.firstMaterial?.diffuse.contents = NSColor.white
-                let c = SCNNode(geometry: cap)
-                c.position = SCNVector3(n.position.x, p.y + 0.86 * h, p.z)
-                root.addChildNode(c)
-            }
         }
     }
     return root

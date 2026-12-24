@@ -38,7 +38,7 @@ func drawLabels(_ labels: [MapLabel], camera: SCNNode, size: CGSize, scale: CGFl
         let font = NSFont.systemFont(ofSize: st.0 * scale, weight: st.1)
         let text = label.text as NSString
         let box = text.size(withAttributes: [.font: font])
-        let rect = CGRect(x: x - box.width / 2, y: y + (label.kind == 0 ? 50 * scale : -box.height / 2), width: box.width, height: box.height)
+        let rect = CGRect(x: x - box.width / 2, y: y + (label.kind == 0 ? 34 * scale : -box.height / 2), width: box.width, height: box.height)
         let area = rect.insetBy(dx: -5 * scale, dy: -3 * scale)
         if used.contains(where: { $0.intersects(area) }) { continue }
         used.append(area)
