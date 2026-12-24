@@ -45,7 +45,7 @@ func mapTexture(_ style: Int = 0) -> CGImage? {
         }
     }
     let space = CGColorSpaceCreateDeviceRGB()
-    let info = CGImageAlphaInfo.noneSkipLast.rawValue
+    let info = CGImageAlphaInfo.premultipliedLast.rawValue
     guard let provider = CGDataProvider(data: Data(px) as CFData),
           let small = CGImage(width: HGW, height: HGH, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: HGW * 4,
               space: space, bitmapInfo: CGBitmapInfo(rawValue: info), provider: provider,
@@ -53,16 +53,15 @@ func mapTexture(_ style: Int = 0) -> CGImage? {
           let ctx = CGContext(data: nil, width: 2600, height: 1520, bitsPerComponent: 8, bytesPerRow: 0,
               space: space, bitmapInfo: info) else { return nil }
     ctx.interpolationQuality = .high
+    func pts(_ r: Ring) -> [CGPoint] { r.pts.map { CGPoint(x: ($0.0 - 72) * 40, y: ($0.1 - 16) * 40) } }
+    ctx.saveGState()
+    for r in chinaRings { ctx.addLines(between: pts(r)); ctx.closePath() }
+    ctx.clip()
     ctx.draw(small, in: CGRect(x: 0, y: 0, width: 2600, height: 1520))
+    ctx.restoreGState()
     ctx.setStrokeColor(rgb(120, 80, 50).withAlphaComponent(0.7).cgColor)
     ctx.setLineWidth(2)
-    for line in DB.text("china") {
-        let pts: [CGPoint] = line.split(separator: " ").compactMap { pair in
-            let v = pair.split(separator: ",").compactMap { Double($0) }
-            return v.count == 2 ? CGPoint(x: (v[0] - 72) * 40, y: (v[1] - 16) * 40) : nil
-        }
-        if pts.count > 1 { ctx.addLines(between: pts); ctx.strokePath() }
-    }
+    for r in chinaRings { ctx.addLines(between: pts(r)); ctx.strokePath() }
     return ctx.makeImage()
 }
 
@@ -91,6 +90,7 @@ func terrainNode() -> SCNNode {
     g.firstMaterial?.diffuse.contents = mapTexture()
     g.firstMaterial?.diffuse.mipFilter = .linear
     g.firstMaterial?.isDoubleSided = true
+    g.firstMaterial?.lightingModel = .lambert
     return SCNNode(geometry: g)
 }
 

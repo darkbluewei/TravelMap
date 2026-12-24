@@ -43,7 +43,7 @@ final class Recorder {
     var ready: Bool { video.isReadyForMoreMediaData && audio.isReadyForMoreMediaData }
     var failed: Bool { writer.status == .failed }
 
-    func append(samples: [Float], header: String, info: String, mark: String) {
+    func append(samples: [Float], header: String, info: String, stamp: String, mark: String) {
         guard let pool = adaptor.pixelBufferPool else { return }
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
@@ -56,8 +56,20 @@ final class Recorder {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
             image.draw(in: CGRect(origin: .zero, size: size))
-            draw(header, size: 28, at: CGPoint(x: 24, y: size.height - 24), top: true)
-            if !info.isEmpty { draw(info, size: 22, at: CGPoint(x: 24, y: 64), top: false) }
+            NSColor.black.setFill()
+            CGRect(x: 0, y: 0, width: size.width, height: size.height * 0.06).fill()
+            CGRect(x: 0, y: size.height * 0.94, width: size.width, height: size.height * 0.06).fill()
+            draw(header, size: 28, at: CGPoint(x: 24, y: size.height * 0.94 - 12), top: true)
+            if !stamp.isEmpty {
+                let c = CGPoint(x: size.width - 110, y: size.height * 0.94 - 110)
+                NSColor.systemRed.setStroke()
+                let ring = NSBezierPath(ovalIn: CGRect(x: c.x - 75, y: c.y - 75, width: 150, height: 150))
+                ring.lineWidth = 4; ring.stroke()
+                let style = NSMutableParagraphStyle(); style.alignment = .center
+                (stamp as NSString).draw(in: CGRect(x: c.x - 70, y: c.y - 42, width: 140, height: 90),
+                    withAttributes: [.font: NSFont.boldSystemFont(ofSize: 22), .foregroundColor: NSColor.systemRed, .paragraphStyle: style])
+            }
+            if !info.isEmpty { draw(info, size: 22, at: CGPoint(x: 24, y: size.height * 0.06 + 40), top: false) }
             draw(mark, size: 16, at: CGPoint(x: 24, y: 20), top: false)
             NSGraphicsContext.restoreGraphicsState()
         }

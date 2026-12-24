@@ -2,7 +2,7 @@ import SwiftUI
 import SceneKit
 import UniformTypeIdentifiers
 
-struct Leg { let path: [SCNVector3]; let mode: String; let km: Double; let from, to: Int; let walk: Double }
+struct Leg { let path: [SCNVector3]; let cum: [CGFloat]; let mode: String; let km: Double; let from, to: Int; let walk: Double }
 
 final class Store: ObservableObject {
     @Published var title = ""
@@ -45,7 +45,23 @@ final class Store: ObservableObject {
     private let avatar = SCNNode()
     private var figure = Figure(Look())
     private var focus = SCNVector3(0, 0, 0)
-    private var zoom: CGFloat = 45
+    private var heading: CGFloat = 0
+    private var trails: [[SCNNode]] = []
+    private var marks: [SCNNode] = []
+    private var arrivedAt = 0.0
+    private let forest = Forest()
+    private let effects = Effects()
+    @Published var ticks: [Double] = []
+    @Published var stamp = ""
+    @Published var paused = false
+    @Published var rate = 1.0
+    @Published var hour = 14.0 { didSet { applyLight() } }
+    let clock = PlayClock()
+    private let sunNode = SCNNode(), ambNode = SCNNode()
+    private var camH: CGFloat = 42, camB: CGFloat = 16
+    private var userZoom: CGFloat = 1, userYaw: CGFloat = 0, userPitch: CGFloat = 0
+    private var pan = CGPoint.zero
+    @Published var playing = false
     private var stops: [Stop] = []
     private var legs: [Leg] = []
     private var time = 0.0
@@ -55,24 +71,35 @@ final class Store: ObservableObject {
         scene.background.contents = NSColor(red: 0.87, green: 0.94, blue: 0.92, alpha: 1)
         scene.rootNode.addChildNode(terrain)
         avatar.addChildNode(figure.root); avatar.isHidden = true
-        let sun = SCNNode(); sun.light = SCNLight(); sun.light?.type = .directional
-        sun.light?.castsShadow = true; sun.light?.shadowRadius = 4
-        sun.light?.shadowMapSize = CGSize(width: 2048, height: 2048)
-        sun.light?.shadowColor = NSColor.black.withAlphaComponent(0.35)
-        sun.eulerAngles = SCNVector3(-0.9, 0.5, 0)
-        let amb = SCNNode(); amb.light = SCNLight(); amb.light?.type = .ambient; amb.light?.intensity = 450
+        let sun = sunNode, amb = ambNode
+        sun.light = SCNLight(); sun.light?.type = .directional
+        sun.light?.castsShadow = true; sun.light?.shadowMode = .deferred
+        sun.light?.shadowMapSize = CGSize(width: 4096, height: 4096)
+        sun.light?.shadowSampleCount = 16; sun.light?.shadowRadius = 6
+        sun.light?.maximumShadowDistance = 90
+        sun.light?.shadowColor = NSColor.black.withAlphaComponent(0.4)
+        amb.light = SCNLight(); amb.light?.type = .ambient
         camera.camera = SCNCamera(); camera.camera?.zFar = 500
         for n in [routes, avatar, sun, amb, camera] { scene.rootNode.addChildNode(n) }
-        look(focus, 45)
+        camera.camera?.fieldOfView = 48
+        if let c = camera.camera {
+            c.wantsHDR = true
+            c.wantsExposureAdaptation = false
+            c.bloomThreshold = 0.85; c.bloomIntensity = 0.35; c.bloomBlurRadius = 12
+            c.screenSpaceAmbientOcclusionIntensity = 0.9
+            c.screenSpaceAmbientOcclusionRadius = 0.6
+            c.saturation = 1.12; c.contrast = 0.08
+            c.vignettingPower = 0.6; c.vignettingIntensity = 0.5
+        }
+        focus = SCNVector3(-1, 0, 0)
+        applyCamera()
+        for n in [worldNode(), sceneryNode(), provinceLabels(), forest.root, effects.root] { scene.rootNode.addChildNode(n) }
+        terrain.renderingOrder = 10
+        scene.fogStartDistance = 100; scene.fogEndDistance = 320
+        applyLight()
+        applySeason()
         if let d = UserDefaults.standard.data(forKey: "mt_trips"),
            let t = try? JSONDecoder().decode([String: Trip].self, from: d) { saved = t }
-    }
-
-    private func look(_ p: SCNVector3, _ dist: CGFloat) {
-        // 默认 / 低角度跟随 / 高空俯瞰 / 侧面远景
-        let v: (CGFloat, CGFloat) = [(1, 1), (0.45, 0.55), (1.9, 0.8), (0.35, 1.6)][view]
-        camera.position = SCNVector3(p.x, p.y + dist * 0.85 * v.0, p.z + dist * 0.6 * v.1)
-        camera.look(at: p)
     }
 
     func play() {
@@ -82,8 +109,10 @@ final class Store: ObservableObject {
         for k in 1..<r.stops.count where region(r.stops[k].city) != region(r.stops[k - 1].city) && r.stops[k].mode != "plane" {
             message = "跨洲或跨海的路段只能选飞机"; return
         }
-        message = ""; stats = ""; stops = r.stops; legs = []; time = 0
+        message = ""; stats = ""; stops = r.stops; legs = []; time = 0; heading = 0
         routes.childNodes.forEach { $0.removeFromParentNode() }
+        trails = []; marks = []
+        let colors = [0xff5a1f, 0x2d8cff, 0x3fae49, 0xb25cff, 0xff4fa0, 0xffb000]
         for k in 1..<stops.count {
             let s = stops[k]
             let names = [stops[k - 1].city] + s.via + [s.city]
@@ -95,12 +124,11 @@ final class Store: ObservableObject {
                     let a = DB.cities[chain[i - 1]]!, b = DB.cities[chain[i]]!
                     let d = DB.km(chain[i - 1], chain[i])
                     km += d * (s.mode == "plane" ? 1 : 1.12)
-                    for q in 0...30 {
+                    for q in (path.isEmpty ? 0 : 1)...30 {
                         let t = Double(q) / 30
                         var lng = a.lng + (b.lng - a.lng) * t, lat = a.lat + (b.lat - a.lat) * t
-                        var lift = 0.12
+                        var lift = 0.14
                         if s.mode == "plane" {
-                            // 与网页版一样：航线向一侧弯出 14%，并抬高
                             lng += -(b.lat - a.lat) * 0.14 * sin(t * .pi)
                             lat += (b.lng - a.lng) * 0.14 * sin(t * .pi)
                             lift += pow(max(0, sin(t * .pi)), 0.7) * min(3.5, 1 + d / 900)
@@ -109,116 +137,188 @@ final class Store: ObservableObject {
                     }
                 }
             }
-            let days = s.date.timeIntervalSince(stops[k - 1].date) / 86400
-            legs.append(Leg(path: path, mode: s.mode, km: km, from: k - 1, to: k, walk: min(9, 4 + days * 0.5)))
-            let color: NSColor = s.mode == "plane" ? rgb(229, 72, 77) : s.mode == "car" ? rgb(255, 122, 69) : rgb(40, 100, 210)
-            for i in 1..<path.count where s.mode != "plane" || i % 3 != 0 {
-                if let seg = tube(path[i - 1], path[i], 0.045, color) { routes.addChildNode(seg) }
+            var cum: [CGFloat] = [0]
+            for i in 1..<path.count {
+                let dx = path[i].x - path[i - 1].x, dy = path[i].y - path[i - 1].y, dz = path[i].z - path[i - 1].z
+                cum.append(cum[i - 1] + sqrt(dx * dx + dy * dy + dz * dz))
             }
+            let len = Double(cum.last!)
+            let speed: Double = s.mode == "car" ? 4 : s.mode == "train" ? 6 : 9
+            legs.append(Leg(path: path, cum: cum, mode: s.mode, km: km, from: k - 1, to: k, walk: max(3, min(10, len / speed))))
+            var trail: [SCNNode] = []
+            let width: CGFloat = 0.07 * CGFloat(max(0.3, min(1, len / 3)))
+            for i in 1..<path.count {
+                if let seg = tube(path[i - 1], path[i], width, hex(colors[(k - 1) % 6])) {
+                    seg.geometry?.firstMaterial?.lightingModel = .constant
+                    seg.isHidden = true; routes.addChildNode(seg)
+                }
+                trail.append(routes.childNodes.last ?? SCNNode())
+            }
+            trails.append(trail)
         }
         for s in stops {
             let c = DB.cities[s.city]!
-            let pin = landmark(DB.types[s.city] ?? "pin"); pin.position = point(c.lng, c.lat)
-            let l = label(s.city); l.position = point(c.lng, c.lat, lift: 1.3)
-            routes.addChildNode(pin); routes.addChildNode(l)
-        }
-        for s in stops {
+            let mark = SCNNode(); mark.position = point(c.lng, c.lat)
+            mark.addChildNode(landmark(DB.types[s.city] ?? "pin"))
+            let l = label(s.city); l.position = SCNVector3(-0.3, 1.2, 0); mark.addChildNode(l)
+            mark.scale = SCNVector3(0, 0, 0)
+            routes.addChildNode(mark); marks.append(mark)
             for name in s.via {
-                let c = DB.cities[name]!
-                let m = ball(0.09, .systemOrange); m.position = point(c.lng, c.lat, lift: 0.2)
-                let l = label(name); l.position = point(c.lng, c.lat, lift: 0.5)
-                routes.addChildNode(m); routes.addChildNode(l)
+                let v = DB.cities[name]!
+                let m = ball(0.08, .white); m.position = point(v.lng, v.lat, lift: 0.14); routes.addChildNode(m)
             }
         }
+        let first = stops[0].date, total = stops[stops.count - 1].date.timeIntervalSince(first)
+        ticks = stops.map { total > 0 ? $0.date.timeIntervalSince(first) / total : 0 }
         makeStats()
-        avatar.isHidden = false
         applySeason()
+        avatar.isHidden = false
+        playing = true
         synth.reset(); lastArrived = -1; finished = false
+        paused = false
+        var total9 = 9 + 3.4 * stops[stops.count - 1].stay
+        for leg in legs { total9 += (leg.from == 0 ? 3.6 : 3.2) * stops[leg.from].stay + leg.walk }
+        clock.duration = total9; clock.t = 0
+        resetCamera()
         player.start(synth)
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.tick(1.0 / 60) }
+        startTimer()
     }
 
+    private func zoomFactor(_ leg: Leg) -> CGFloat { max(0.3, min(1, leg.cum.last! / 3)) }
+
     private func tick(_ dt: Double) {
-        if finished { return }
         time += dt
         var t = time
-        for leg in legs {
-            let dwell = 1.8 * stops[leg.from].stay
-            if t < dwell { arrive(leg.from, at: leg.path[0]); return }
+        for (n, leg) in legs.enumerated() {
+            let dwell = (leg.from == 0 ? 3.6 : 3.2) * stops[leg.from].stay
+            if t < dwell { arrive(leg.from, leg.path[0], zoomFactor(leg), dt); return }
             t -= dwell
             if t < leg.walk {
                 let w = t / leg.walk
                 let e = 0.4 * w + 0.6 * w * w * (3 - 2 * w)
-                let f = e * Double(leg.path.count - 1)
-                let i = min(Int(f), leg.path.count - 2)
-                let a = leg.path[i], b = leg.path[i + 1], u = CGFloat(f - Double(i))
+                let dist = CGFloat(e) * leg.cum.last!
+                var i = 0
+                while i < leg.path.count - 2 && leg.cum[i + 1] < dist { i += 1 }
+                let a = leg.path[i], b = leg.path[i + 1]
+                let u = (dist - leg.cum[i]) / max(0.0001, leg.cum[i + 1] - leg.cum[i])
                 let p = SCNVector3(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u)
+                for (j, seg) in trails[n].enumerated() { seg.isHidden = j > i }
+                var turn = atan2(b.x - a.x, b.z - a.z) - heading
+                while turn > .pi { turn -= 2 * .pi }
+                while turn < -.pi { turn += 2 * .pi }
+                lastArrived = max(lastArrived, leg.from)
+                heading += turn * CGFloat(1 - exp(-dt * 6))
+                let zs = zoomFactor(leg)
                 avatar.position = p
-                avatar.eulerAngles.y = atan2(b.x - a.x, b.z - a.z)
+                avatar.eulerAngles.y = heading
+                avatar.scale = SCNVector3(zs * 1.3, zs * 1.3, zs * 1.3)
                 figure.show(leg.mode, phase: time * 9)
                 synth.mood = 1; synth.ride = leg.mode
                 synth.bpm = leg.mode == "car" ? 100 : leg.mode == "train" ? 112 : 124
-                follow(p, CGFloat(min(18, max(6, leg.km / 110))))
+                if Int(time * 60) % 5 == 0 { effects.puff(p, zs, leg.mode) }
+                // 网页版的跟随镜头：长途中段拉高，目光略超前
+                let len = leg.cum.last!
+                let tt = min(1, max(0, (len - 8) / 22))
+                let zw = CGFloat(pow(sin(Double.pi * w), 0.7)) * tt
+                let near = (5 + 7 * tt) * zs
+                let height = near + (min(45, len * 1.1 + 14) * zs - near) * zw
+                let end = leg.path.last!, start = leg.path[0]
+                let dx = end.x - p.x, dz = end.z - p.z, dq = sqrt(dx * dx + dz * dz) + 0.01
+                let lead = 2.5 * zs * min(1, dq / 3), blend = zw * 0.7
+                let fx = p.x + dx / dq * lead, fz = p.z + dz / dq * lead
+                let target = SCNVector3(fx + ((start.x + end.x) / 2 - fx) * blend, p.y * (1 - blend),
+                                        fz + ((start.z + end.z) / 2 - fz) * blend)
+                aim(target, height * 0.85, height * 0.6, dt)
                 let from = stops[leg.from], to = stops[leg.to]
-                let icon = leg.mode == "plane" ? "✈️" : leg.mode == "car" ? "🚗" : "🚆"
-                route = "\(from.city) \(icon) \(to.city)"
+                route = "\(modeIcon[leg.mode] ?? "") \(from.city) → \(to.city)"
                 show(Date(timeInterval: to.date.timeIntervalSince(from.date) * e, since: from.date))
-                info = ""
+                if !info.isEmpty { info = "" }
+                if !stamp.isEmpty { stamp = "" }
+                animate(dt, p, zs)
                 return
             }
+            for seg in trails[n] { seg.isHidden = false }
             t -= leg.walk
         }
         let last = stops.count - 1
-        if t < 1.8 * stops[last].stay { arrive(last, at: legs[legs.count - 1].path.last!); return }
-        finished = true; synth.mood = 3
-        if !recording { timer?.invalidate() }
-        overview()
+        if t < 3.4 * stops[last].stay { arrive(last, legs[last - 1].path.last!, zoomFactor(legs[last - 1]), dt); return }
+        synth.mood = 3; synth.ride = nil
+        let c = stops.map { DB.cities[$0.city]! }
+        let lng = c.map { $0.lng }, lat = c.map { $0.lat }
+        let span = max((lng.max()! - lng.min()!) * 0.85, (lat.max()! - lat.min()!) * 1.4) + 6
+        aim(point((lng.max()! + lng.min()!) / 2, (lat.max()! + lat.min()!) / 2), CGFloat(max(12, span * 0.82)), CGFloat(max(8, span * 0.62)), dt)
+        route = "旅行结束 🎉 \(stops[last].city) · 约 \(Int(legs.reduce(0) { $0 + $1.km })) 公里"
+        stamp = ""; progress = 1
+        var byMode: [String: Double] = [:]
+        for leg in legs { byMode[leg.mode, default: 0] += leg.km }
+        let days = Int((stops[last].date.timeIntervalSince(stops[0].date) / 86400).rounded()) + 1
+        let parts: [String] = byMode.map { item -> String in
+            let icon: String = modeIcon[item.key] ?? ""
+            return "\(icon) \(Int(item.value.rounded())) 公里"
+        }
+        let joined: String = parts.sorted().joined(separator: "  ")
+        info = "🎉 旅行总结\n共 \(days) 天 · \(stops.count) 座城市\n\(joined)"
+        animate(dt, focus, 1)
+        if t > 9 {
+            finished = true
+            if !recording { timer?.invalidate(); playing = false }
+        }
     }
 
-    private func follow(_ p: SCNVector3, _ d: CGFloat) {
-        focus.x += (p.x - focus.x) * 0.08
-        focus.y += (p.y - focus.y) * 0.08
-        focus.z += (p.z - focus.z) * 0.08
-        zoom += (d - zoom) * 0.04
-        avatar.scale = SCNVector3(zoom / 9, zoom / 9, zoom / 9)
-        look(focus, zoom)
-    }
-
-    private func arrive(_ k: Int, at p: SCNVector3) {
+    private func arrive(_ k: Int, _ p: SCNVector3, _ zs: CGFloat, _ dt: Double) {
         let s = stops[k]
         synth.mood = 2; synth.ride = nil
-        if lastArrived != k { lastArrived = k; if k > 0 { synth.chime() } }
+        if lastArrived != k {
+            lastArrived = k
+            arrivedAt = time
+            if k > 0 { synth.chime(); effects.burst(p, zs) }
+        }
         avatar.position = p
-        avatar.eulerAngles.y = 0
+        heading *= CGFloat(exp(-dt * 6))
+        avatar.eulerAngles.y = heading
+        avatar.scale = SCNVector3(zs * 1.3, zs * 1.3, zs * 1.3)
         figure.show(nil, phase: 0)
-        follow(p, 6)
+        aim(SCNVector3(p.x, 0.4 * zs, p.z), 9 * zs, 7.5 * zs, dt)
         route = "到达 \(s.city)"
         show(s.date)
         var lines: [String] = []
-        if showCard, let c = DB.cards[s.city] { lines = [s.city + " · " + c.title, "美食：" + c.food, "景点：" + c.spots] }
-        if !s.note.isEmpty { lines.append("备注：" + s.note) }
+        if showCard, let c = DB.cards[s.city] { lines = ["📍 " + s.city + " · " + c.title, "🍜 " + c.food, "🏞 " + c.spots] }
+        if !s.note.isEmpty { lines.append("📝 " + s.note) }
         info = lines.joined(separator: "\n")
+        let kind = k == 0 ? "出发" : k == stops.count - 1 ? "终点" : "抵达"
+        stamp = "\(kind)\n\(s.city)\n\(dayFormat.string(from: s.date).dropFirst(5))"
+        animate(dt, p, zs)
     }
 
-    private func overview() {
-        let c = stops.map { DB.cities[$0.city]! }
-        let lng = c.map { $0.lng }, lat = c.map { $0.lat }
-        let span = max(lng.max()! - lng.min()!, (lat.max()! - lat.min()!) * 1.6)
-        SCNTransaction.begin()
-        SCNTransaction.animationDuration = 1.8
-        defer { SCNTransaction.commit() }
-        look(point((lng.max()! + lng.min()!) / 2, (lat.max()! + lat.min()!) / 2), CGFloat(max(18, span * 1.1)))
-        let km = Int(legs.reduce(0) { $0 + $1.km })
-        route = "旅程结束 · \(stops.count) 站 · 约 \(km) 公里"
-        info = ""; progress = 1
+    // 地标弹出动画和特效
+    private func animate(_ dt: Double, _ p: SCNVector3, _ zs: CGFloat) {
+        for (k, m) in marks.enumerated() where k <= lastArrived {
+            var s = m.scale.x
+            let dx = camera.position.x - m.position.x, dy = camera.position.y, dz = camera.position.z - m.position.z
+            let want = min(2.2, max(1, sqrt(dx * dx + dy * dy + dz * dz) / 12)) * max(0.45, zs)
+            let age = time - arrivedAt
+            let pop: CGFloat = k == lastArrived && age < 0.5 ? CGFloat(1 + 0.35 * sin(age / 0.5 * .pi)) : 1
+            s += (want * pop - s) * 0.2
+            m.scale = SCNVector3(s, s, s)
+        }
+        effects.update(CGFloat(dt), around: SCNVector3(focus.x, 0, focus.z), scale: max(0.4, zs))
+    }
+
+    private func aim(_ target: SCNVector3, _ height: CGFloat, _ back: CGFloat, _ dt: Double) {
+        let v: (CGFloat, CGFloat) = [(1, 1), (0.45, 0.8), (1.8, 0.6), (0.35, 1.7)][view]
+        let k = CGFloat(1 - exp(-dt * 2.4))
+        focus = SCNVector3(focus.x + (target.x - focus.x) * k, focus.y + (target.y - focus.y) * k, focus.z + (target.z - focus.z) * k)
+        camH += (height * v.0 - camH) * k
+        camB += (back * v.1 - camB) * k
+        applyCamera()
     }
 
     private func show(_ d: Date) {
-        date = dayFormat.string(from: d)
         let first = stops[0].date, total = stops[stops.count - 1].date.timeIntervalSince(first)
-        day = "第 \(Int(d.timeIntervalSince(first) / 86400) + 1) 天"
-        progress = total > 0 ? d.timeIntervalSince(first) / total : 0
+        let text = dayFormat.string(from: d)
+        if text != date { date = text; day = "第 \(Int(d.timeIntervalSince(first) / 86400) + 1) 天" }
+        let p = total > 0 ? d.timeIntervalSince(first) / total : 0
+        if abs(p - progress) > 0.004 { progress = p }
     }
 
     private func makeStats() {
@@ -256,6 +356,77 @@ final class Store: ObservableObject {
         message = "行程文字已复制"
     }
 
+    func applyCamera() {
+        let dist = sqrt(camH * camH + camB * camB) * userZoom
+        let pitch = min(1.5, max(0.12, atan2(camH, camB) + userPitch))
+        let c = SCNVector3(focus.x + pan.x, focus.y, focus.z + pan.y)
+        camera.position = SCNVector3(c.x + sin(userYaw) * cos(pitch) * dist, c.y + sin(pitch) * dist,
+                                     c.z + cos(userYaw) * cos(pitch) * dist)
+        camera.look(at: c)
+    }
+    func zoom(_ factor: CGFloat) { userZoom = min(4, max(0.2, userZoom * factor)); applyCamera() }
+    func orbit(_ dx: CGFloat, _ dy: CGFloat) { userYaw -= dx * 0.006; userPitch += dy * 0.005; applyCamera() }
+    func drag(_ dx: CGFloat, _ dy: CGFloat) {
+        let k = sqrt(camH * camH + camB * camB) * userZoom * 0.0015
+        pan.x += (-dx * cos(userYaw) - dy * sin(userYaw)) * k
+        pan.y += (dx * sin(userYaw) - dy * cos(userYaw)) * k
+        applyCamera()
+    }
+    func resetCamera() { userZoom = 1; userYaw = 0; userPitch = 0; pan = .zero; applyCamera() }
+
+    func applyLight() {
+        let day = max(0, sin((hour - 6) / 12 * Double.pi))
+        let warm = max(0, 1 - day * 1.6)
+        sunNode.eulerAngles = SCNVector3(-(0.25 + day * 0.9), (hour - 12) / 12 * 1.8, 0)
+        sunNode.light?.color = NSColor(red: 1, green: CGFloat(0.93 - warm * 0.33), blue: CGFloat(0.82 - warm * 0.5), alpha: 1)
+        sunNode.light?.intensity = CGFloat(120 + day * 800)
+        ambNode.light?.color = day > 0.05 ? hex(0xfff4e2) : hex(0x6f86c8)
+        ambNode.light?.intensity = CGFloat(300 + day * 300)
+    }
+
+    private func startTimer() {
+        timer?.invalidate()
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            guard let self = self, !self.paused else { return }
+            self.tick(self.rate / 60)
+            self.clock.t = min(self.time, self.clock.duration)
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func togglePause() {
+        if !playing { play(); return }
+        paused.toggle()
+        if paused { player.stop() } else { player.start(synth) }
+    }
+
+    func seek(_ to: Double) {
+        if legs.isEmpty || recording { return }
+        trails.joined().forEach { $0.isHidden = true }
+        marks.forEach { $0.scale = SCNVector3(0, 0, 0) }
+        lastArrived = -1; finished = false; playing = true
+        time = to - 0.6
+        tick(0.6)
+        clock.t = to
+        if timer?.isValid != true { startTimer() }
+    }
+
+    func saveFile() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = (title.isEmpty ? "我的行程" : title) + ".json"
+        if panel.runModal() == .OK, let url = panel.url {
+            try? JSONEncoder().encode(Trip(t: title, r: rows)).write(to: url)
+        }
+    }
+    func openFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if let d = try? Data(contentsOf: url), let trip = try? JSONDecoder().decode(Trip.self, from: d) { apply(trip) }
+        else { message = "无法读取该行程文件" }
+    }
+
     private func dress() {
         figure.root.removeFromParentNode()
         figure = Figure(look)
@@ -268,6 +439,8 @@ final class Store: ObservableObject {
         let q = month == 12 || month < 3 ? 0 : month < 6 ? 1 : month < 9 ? 2 : 3
         let tint = [rgb(225, 236, 248), rgb(235, 255, 225), rgb(255, 255, 255), rgb(255, 222, 180)][q]
         terrain.geometry?.firstMaterial?.multiply.contents = tint
+        forest.season(q); effects.setSeason(q)
+        scene.fogColor = [rgb(233, 241, 245), rgb(232, 243, 234), rgb(227, 240, 234), rgb(244, 236, 220)][q]
         scene.background.contents = [rgb(233, 241, 245), rgb(232, 243, 234), rgb(227, 240, 234), rgb(244, 236, 220)][q]
     }
 
@@ -312,12 +485,13 @@ final class Store: ObservableObject {
         if !r.ready { return }
         tick(1.0 / Double(Recorder.fps))
         if finished { tail += 1 }
-        r.append(samples: synth.render(44100 / Recorder.fps), header: "\(route)\n\(date)  \(day)", info: info,
+        r.append(samples: synth.render(44100 / Recorder.fps), header: "\(route)\n\(date)  \(day)", info: info, stamp: stamp,
                  mark: watermark.isEmpty ? "地图旅行动画 3D" : watermark)
         if tail >= 3 * Recorder.fps {
             timer?.invalidate(); recorder = nil
             r.finish { [weak self] ok in
                 self?.recording = false
+                self?.playing = false
                 self?.message = ok ? "视频已保存" : "录制失败"
             }
         }
@@ -349,126 +523,3 @@ final class Store: ObservableObject {
     }
 }
 
-struct RowView: View {
-    @Binding var row: Row
-    let i: Int
-    let move: (Int) -> Void
-    var body: some View {
-                    VStack {
-                        HStack {
-                            Text("\(i + 1)")
-                            Picker("", selection: $row.m) {
-                                Text("🚗 自驾").tag("car"); Text("🚆 火车").tag("train"); Text("✈️ 飞机").tag("plane")
-                            }.labelsHidden().frame(width: 90).opacity(i == 0 ? 0 : 1)
-                            TextField("城市", text: $row.c)
-                            TextField("日期（留空=途经）", text: $row.d).frame(width: 120)
-                        }
-                        HStack {
-                            Picker("", selection: $row.s) {
-                                Text("短停").tag("0.6"); Text("正常").tag("1"); Text("久留").tag("1.6")
-                            }.labelsHidden().frame(width: 80)
-                            TextField("备注", text: $row.n)
-                            Button("↑") { move(-1) }
-                            Button("↓") { move(1) }
-                        }
-                    }
-    }
-}
-
-struct ExtrasView: View {
-    @ObservedObject var s: Store
-    var body: some View {
-        VStack(alignment: .leading) {
-            HStack {
-                Menu("✨ 经典线路") {
-                    ForEach(0..<presets.count, id: \.self) { i in Button(presets[i].name) { s.usePreset(i) } }
-                }
-                Button("📝 复制行程文字") { s.copyText() }
-            }
-            Picker("音乐", selection: $s.music) {
-                Text("轻快流行").tag(0); Text("民谣").tag(1); Text("钢琴").tag(2); Text("中国风").tag(3)
-            }
-            HStack { Toggle("静音", isOn: $s.muted); Toggle("交通音效", isOn: $s.sfx) }
-            Picker("视频画幅", selection: $s.aspect) {
-                Text("默认").tag(0); Text("竖屏 9:16").tag(1); Text("横屏 16:9").tag(2); Text("方形 1:1").tag(3)
-            }
-            TextField("水印（默认：地图旅行动画 3D）", text: $s.watermark)
-            Button(s.recording ? "录制中…" : "🎬 录制视频") { s.record() }.disabled(s.recording)
-            Picker("视角", selection: $s.view) {
-                Text("默认").tag(0); Text("低角度跟随").tag(1); Text("高空俯瞰").tag(2); Text("侧面远景").tag(3)
-            }
-            Toggle("显示费用与用时", isOn: $s.showCost)
-            if s.showCost { Toggle("穷游模式（绿皮火车、国道自驾、特价机票）", isOn: $s.budget) }
-            Text(s.stats).font(.callout).textSelection(.enabled)
-        }
-    }
-}
-
-struct ContentView: View {
-    @StateObject var s = Store()
-
-    var body: some View {
-        HSplitView {
-            panel.frame(minWidth: 380, idealWidth: 420, maxWidth: 500)
-            map.frame(minWidth: 600, maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(minWidth: 1000, minHeight: 650)
-    }
-
-    var map: some View {
-        ZStack(alignment: .topLeading) {
-            SceneView(scene: s.scene, pointOfView: s.camera, options: [.rendersContinuously], antialiasingMode: .multisampling4X)
-            VStack(alignment: .leading) {
-                Text(s.route)
-                Text(s.date).font(.title.bold()).foregroundColor(.orange)
-                Text(s.day).font(.caption)
-                ProgressView(value: min(1, max(0, s.progress))).frame(width: 180)
-            }
-            .padding(10).background(.regularMaterial).cornerRadius(12).padding()
-            if !s.info.isEmpty {
-                Text(s.info).padding().background(.regularMaterial).cornerRadius(12)
-                    .padding().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            }
-        }
-    }
-
-    var panel: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                TextField("旅程名称（可不填）", text: $s.title)
-                ForEach($s.rows) { $row in
-                    let i = s.rows.firstIndex { $0.id == row.id } ?? 0
-                    RowView(row: $row, i: i, move: { s.move(i, $0) })
-                    Divider()
-                }
-                Toggle("每站显示信息卡片", isOn: $s.showCard)
-                HStack {
-                    Button("＋ 添加地点") { s.rows.append(Row()) }
-                    Button("－ 删除最后一个") { if s.rows.count > 2 { s.rows.removeLast() } }
-                    Button("▶ 开始旅行") { s.play() }.buttonStyle(.borderedProminent)
-                }
-                HStack {
-                    Button("💾 保存行程") { s.save() }
-                    Menu("📂 已保存的行程") {
-                        ForEach(s.saved.keys.sorted(), id: \.self) { k in Button(k) { s.apply(s.saved[k]!) } }
-                    }
-                }
-                TextField("分享码", text: $s.share)
-                HStack {
-                    Button("📋 生成分享码") { s.makeCode() }
-                    Button("📥 导入分享码") { s.readCode() }
-                }
-                ExtrasView(s: s)
-                LookView(s: s)
-                Text(s.message).foregroundColor(.red)
-            }
-            .textFieldStyle(.roundedBorder)
-            .padding()
-        }
-    }
-}
-
-@main
-struct TravelMapApp: App {
-    var body: some Scene { WindowGroup("地图旅行动画 3D") { ContentView() } }
-}

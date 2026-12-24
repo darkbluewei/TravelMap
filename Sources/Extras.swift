@@ -102,29 +102,3 @@ func savePNG(_ image: NSImage, _ name: String) -> Bool {
     return (try? data.write(to: url)) != nil
 }
 
-struct LookView: View {
-    @ObservedObject var s: Store
-    var body: some View {
-        VStack(alignment: .leading) {
-            Picker("地图风格", selection: $s.mapStyle) {
-                Text("地形").tag(0); Text("水墨").tag(1); Text("卡通").tag(2)
-            }
-            Picker("季节", selection: $s.season) {
-                Text("自动").tag(0); Text("春").tag(4); Text("夏").tag(7); Text("秋").tag(10); Text("冬").tag(1)
-            }
-            HStack { ColorPicker("发色", selection: $s.look.hair); ColorPicker("衣服", selection: $s.look.shirt) }
-            TextField("胸前文字", text: $s.look.chest)
-            Picker("发型", selection: $s.look.style) { Text("戴帽子").tag(0); Text("短发").tag(1); Text("长发").tag(2) }
-            Picker("宠物", selection: $s.look.pet) { Text("无宠物").tag(0); Text("小狗").tag(1); Text("小猫").tag(2) }
-            HStack {
-                Button("🖼 添加照片") { s.addPhoto() }
-                Button("📮 生成明信片") { s.export(.card) }
-                Button("📮 本站明信片") { s.export(.stop) }
-            }
-            HStack {
-                Button("📜 生成旅行手账") { s.export(.journal) }
-                Button("🖼 导出封面") { s.export(.cover) }
-            }
-        }
-    }
-}

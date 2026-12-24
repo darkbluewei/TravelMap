@@ -72,8 +72,8 @@ struct Figure {
         }
 
         let car = SCNNode()
-        _ = add(car, box(0.5, 0.2, 0.85), rgb(255, 122, 69), 0, 0.22, 0)
-        _ = add(car, box(0.44, 0.2, 0.42), rgb(190, 225, 245), 0, 0.4, -0.05)
+        _ = add(car, box(0.5, 0.2, 0.85), rgb(231, 76, 60), 0, 0.22, 0)
+        _ = add(car, box(0.42, 0.16, 0.04), rgb(190, 225, 245), 0, 0.4, 0.18)
         for x: CGFloat in [-0.26, 0.26] {
             for z: CGFloat in [-0.28, 0.28] {
                 let w = add(car, SCNCylinder(radius: 0.11, height: 0.08), .black, x, 0.11, z)
@@ -98,10 +98,23 @@ struct Figure {
 
     // mode 为 nil 表示下车站立
     func show(_ mode: String?, phase: Double) {
-        person.isHidden = mode != nil
+        let seat: [String: (CGFloat, CGFloat)] = ["car": (0.22, -0.08), "train": (0.3, 0), "plane": (0.18, -0.05)]
+        let at = mode.flatMap { seat[$0] } ?? (0, 0)
+        person.position = SCNVector3(0, at.0, at.1)
         for (k, r) in rides { r.isHidden = k != mode }
         let swing = CGFloat(sin(phase)) * 0.2
-        for (i, l) in limbs.enumerated() { l.eulerAngles.x = i % 2 == 0 ? swing : -swing }
+        for (i, l) in limbs.enumerated() {
+            l.eulerAngles.z = 0
+            if mode == nil { l.eulerAngles.x = i % 2 == 0 ? swing : -swing }
+            else if i < 2 { l.eulerAngles.x = -1.35 }
+            else { l.eulerAngles.x = -1 }
+        }
+        // 火车上挥手
+        if mode == "train" {
+            limbs[2].eulerAngles.x = -0.3
+            limbs[3].eulerAngles.x = 0
+            limbs[3].eulerAngles.z = -2.5 - CGFloat(sin(phase * 0.5)) * 0.35
+        }
     }
 }
 
