@@ -43,7 +43,7 @@ final class Recorder {
     var ready: Bool { video.isReadyForMoreMediaData && audio.isReadyForMoreMediaData }
     var failed: Bool { writer.status == .failed }
 
-    func append(samples: [Float], header: String, info: String, stamp: String, mark: String) {
+    func append(samples: [Float], header: String, info: String, stamp: String, labels: [MapLabel], mark: String) {
         guard let pool = adaptor.pixelBufferPool else { return }
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
@@ -56,9 +56,10 @@ final class Recorder {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
             image.draw(in: CGRect(origin: .zero, size: size))
-            NSColor.black.setFill()
-            CGRect(x: 0, y: 0, width: size.width, height: size.height * 0.06).fill()
-            CGRect(x: 0, y: size.height * 0.94, width: size.width, height: size.height * 0.06).fill()
+            if let cam = renderer.pointOfView { drawLabels(labels, camera: cam, size: size, scale: size.height / 800) }
+            let scrim = NSGradient(starting: NSColor.black.withAlphaComponent(0.45), ending: .clear)
+            scrim?.draw(in: CGRect(x: 0, y: 0, width: size.width, height: size.height * 0.16), angle: 90)
+            scrim?.draw(in: CGRect(x: 0, y: size.height * 0.84, width: size.width, height: size.height * 0.16), angle: 270)
             draw(header, size: 28, at: CGPoint(x: 24, y: size.height * 0.94 - 12), top: true)
             if !stamp.isEmpty {
                 let c = CGPoint(x: size.width - 110, y: size.height * 0.94 - 110)
@@ -86,7 +87,7 @@ final class Recorder {
         let y = top ? p.y - box.height - 12 : p.y
         NSColor.white.withAlphaComponent(0.85).setFill()
         NSBezierPath(roundedRect: CGRect(x: p.x - 10, y: y - 6, width: box.width + 20, height: box.height + 12),
-                     xRadius: 12, yRadius: 12).fill()
+                     xRadius: 22, yRadius: 22).fill()
         a.draw(with: CGRect(x: p.x, y: y, width: box.width, height: box.height), options: .usesLineFragmentOrigin)
     }
 

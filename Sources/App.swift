@@ -6,8 +6,10 @@ struct Leg { let path: [SCNVector3]; let cum: [CGFloat]; let mode: String; let k
 
 final class Store: ObservableObject {
     @Published var title = ""
-    @Published var rows = [Row(c: "北京", d: "2026-10-01"), Row(c: "天津", d: "2026-10-03"),
-                           Row(c: "南宁", d: "2026-10-08", m: "plane")]
+    @Published var rows: [Row] = [Row(c: "北京", d: "2026-10-01"), Row(c: "天津", d: "2026-10-03"),
+                           Row(c: "南宁", d: "2026-10-08", m: "plane")] {
+        didSet { if !playing { current = nil; applySeason() } }
+    }
     @Published var message = ""
     @Published var route = "输入行程后点“开始旅行”"
     @Published var date = "—"
@@ -20,11 +22,22 @@ final class Store: ObservableObject {
     @Published var showCost = false
     @Published var budget = false
     @Published var view = 0
-    @Published var mapStyle = 0 { didSet { terrain.geometry?.firstMaterial?.diffuse.contents = mapTexture(mapStyle) } }
+    @Published var mapStyle = 0 { didSet { applySeason() } }
     @Published var season = 0 { didSet { applySeason() } }
     @Published var look = Look() { didSet { dress() } }
     private var photo: NSImage?
     private let terrain = terrainNode()
+    private let world = worldNode(), scenery = sceneryNode()
+    var labels = baseLabels
+    var labelVersion = 0
+    @Published var showNames = true { didSet { refreshLabels() } }
+    @Published var showTrees = true { didSet { forest.root.isHidden = !showTrees } }
+    @Published var showScenery = true { didSet { scenery.isHidden = !showScenery } }
+    private var current: Date?
+    private var shownQuarter = -1
+    @Published var showFalling = true { didSet { applySeason() } }
+    @Published var preview: NSImage?
+    var previewName = ""
     @Published var music = 0 { didSet { synth.style = music } }
     @Published var muted = false { didSet { synth.muted = muted } }
     @Published var sfx = true { didSet { synth.sfxOn = sfx } }
@@ -53,6 +66,9 @@ final class Store: ObservableObject {
     private let effects = Effects()
     @Published var ticks: [Double] = []
     @Published var stamp = ""
+    @Published var arrival: Arrival?
+    @Published var summary: Summary?
+    @Published var stationTimes: [Double] = []
     @Published var paused = false
     @Published var rate = 1.0
     @Published var hour = 14.0 { didSet { applyLight() } }
@@ -73,27 +89,13 @@ final class Store: ObservableObject {
         avatar.addChildNode(figure.root); avatar.isHidden = true
         let sun = sunNode, amb = ambNode
         sun.light = SCNLight(); sun.light?.type = .directional
-        sun.light?.castsShadow = true; sun.light?.shadowMode = .deferred
-        sun.light?.shadowMapSize = CGSize(width: 4096, height: 4096)
-        sun.light?.shadowSampleCount = 16; sun.light?.shadowRadius = 6
-        sun.light?.maximumShadowDistance = 90
-        sun.light?.shadowColor = NSColor.black.withAlphaComponent(0.4)
         amb.light = SCNLight(); amb.light?.type = .ambient
         camera.camera = SCNCamera(); camera.camera?.zFar = 500
         for n in [routes, avatar, sun, amb, camera] { scene.rootNode.addChildNode(n) }
         camera.camera?.fieldOfView = 48
-        if let c = camera.camera {
-            c.wantsHDR = true
-            c.wantsExposureAdaptation = false
-            c.bloomThreshold = 0.85; c.bloomIntensity = 0.35; c.bloomBlurRadius = 12
-            c.screenSpaceAmbientOcclusionIntensity = 0.9
-            c.screenSpaceAmbientOcclusionRadius = 0.6
-            c.saturation = 1.12; c.contrast = 0.08
-            c.vignettingPower = 0.6; c.vignettingIntensity = 0.5
-        }
         focus = SCNVector3(-1, 0, 0)
         applyCamera()
-        for n in [worldNode(), sceneryNode(), provinceLabels(), forest.root, effects.root] { scene.rootNode.addChildNode(n) }
+        for n in [world, scenery, forest.root, effects.root] { scene.rootNode.addChildNode(n) }
         terrain.renderingOrder = 10
         scene.fogStartDistance = 100; scene.fogEndDistance = 320
         applyLight()
@@ -150,7 +152,14 @@ final class Store: ObservableObject {
             for i in 1..<path.count {
                 if let seg = tube(path[i - 1], path[i], width, hex(colors[(k - 1) % 6])) {
                     seg.geometry?.firstMaterial?.lightingModel = .constant
-                    seg.isHidden = true; routes.addChildNode(seg)
+                    let group = SCNNode()
+                    group.addChildNode(seg)
+                    if let edge = tube(path[i - 1], path[i], width * 1.7, .white) {
+                        edge.geometry?.firstMaterial?.lightingModel = .constant
+                        edge.position.y -= width * 1.1
+                        group.addChildNode(edge)
+                    }
+                    group.isHidden = true; routes.addChildNode(group)
                 }
                 trail.append(routes.childNodes.last ?? SCNNode())
             }
@@ -159,25 +168,38 @@ final class Store: ObservableObject {
         for s in stops {
             let c = DB.cities[s.city]!
             let mark = SCNNode(); mark.position = point(c.lng, c.lat)
+            let base = SCNCylinder(radius: 0.46, height: 0.05)
+            base.firstMaterial?.diffuse.contents = NSColor.white
+            mark.addChildNode(SCNNode(geometry: base))
             mark.addChildNode(landmark(DB.types[s.city] ?? "pin"))
-            let l = label(s.city); l.position = SCNVector3(-0.3, 1.2, 0); mark.addChildNode(l)
             mark.scale = SCNVector3(0, 0, 0)
             routes.addChildNode(mark); marks.append(mark)
             for name in s.via {
                 let v = DB.cities[name]!
-                let m = ball(0.08, .white); m.position = point(v.lng, v.lat, lift: 0.14); routes.addChildNode(m)
+                let m = ball(0.05, .white); m.position = point(v.lng, v.lat, lift: 0.14); routes.addChildNode(m)
             }
         }
+        refreshLabels()
         let first = stops[0].date, total = stops[stops.count - 1].date.timeIntervalSince(first)
         ticks = stops.map { total > 0 ? $0.date.timeIntervalSince(first) / total : 0 }
         makeStats()
+        // 预先生成途中用到的季节贴图，避免换季时卡顿
+        for s in stops { _ = seasonTexture(mapStyle, quarter(month(s.date))) }
+        current = stops[0].date
         applySeason()
         avatar.isHidden = false
         playing = true
         synth.reset(); lastArrived = -1; finished = false
         paused = false
-        var total9 = 9 + 3.4 * stops[stops.count - 1].stay
-        for leg in legs { total9 += (leg.from == 0 ? 3.6 : 3.2) * stops[leg.from].stay + leg.walk }
+        var total9 = 0.0
+        var times: [Double] = [0]
+        for leg in legs {
+            total9 += (leg.from == 0 ? 3.6 : 3.2) * stops[leg.from].stay + leg.walk
+            times.append(total9)
+        }
+        total9 += 9 + 3.4 * stops[stops.count - 1].stay
+        stationTimes = times
+        arrival = nil; summary = nil
         clock.duration = total9; clock.t = 0
         resetCamera()
         player.start(synth)
@@ -212,7 +234,7 @@ final class Store: ObservableObject {
                 avatar.position = p
                 avatar.eulerAngles.y = heading
                 avatar.scale = SCNVector3(zs * 1.3, zs * 1.3, zs * 1.3)
-                figure.show(leg.mode, phase: time * 9)
+                figure.show(leg.mode, phase: time * 9, bank: turn)
                 synth.mood = 1; synth.ride = leg.mode
                 synth.bpm = leg.mode == "car" ? 100 : leg.mode == "train" ? 112 : 124
                 if Int(time * 60) % 5 == 0 { effects.puff(p, zs, leg.mode) }
@@ -233,6 +255,8 @@ final class Store: ObservableObject {
                 route = "\(modeIcon[leg.mode] ?? "") \(from.city) → \(to.city)"
                 show(Date(timeInterval: to.date.timeIntervalSince(from.date) * e, since: from.date))
                 if !info.isEmpty { info = "" }
+                if arrival != nil { arrival = nil }
+                if summary != nil { summary = nil }
                 if !stamp.isEmpty { stamp = "" }
                 animate(dt, p, zs)
                 return
@@ -252,6 +276,10 @@ final class Store: ObservableObject {
         var byMode: [String: Double] = [:]
         for leg in legs { byMode[leg.mode, default: 0] += leg.km }
         let days = Int((stops[last].date.timeIntervalSince(stops[0].date) / 86400).rounded()) + 1
+        if summary == nil {
+            let modes: [(String, Int)] = byMode.map { ($0.key, Int($0.value.rounded())) }.sorted { $0.1 > $1.1 }
+            summary = Summary(days: days, cities: stops.count, km: Int(byMode.values.reduce(0, +).rounded()), modes: modes)
+        }
         let parts: [String] = byMode.map { item -> String in
             let icon: String = modeIcon[item.key] ?? ""
             return "\(icon) \(Int(item.value.rounded())) 公里"
@@ -277,7 +305,9 @@ final class Store: ObservableObject {
         heading *= CGFloat(exp(-dt * 6))
         avatar.eulerAngles.y = heading
         avatar.scale = SCNVector3(zs * 1.3, zs * 1.3, zs * 1.3)
-        figure.show(nil, phase: 0)
+        figure.show(nil, phase: 0, bank: 0)
+        let hop = time - arrivedAt
+        if hop < 0.7 { avatar.position.y += CGFloat(sin(hop / 0.7 * .pi)) * 0.5 * zs }
         aim(SCNVector3(p.x, 0.4 * zs, p.z), 9 * zs, 7.5 * zs, dt)
         route = "到达 \(s.city)"
         show(s.date)
@@ -286,21 +316,19 @@ final class Store: ObservableObject {
         if !s.note.isEmpty { lines.append("📝 " + s.note) }
         info = lines.joined(separator: "\n")
         let kind = k == 0 ? "出发" : k == stops.count - 1 ? "终点" : "抵达"
+        if arrival?.city != s.city {
+            let c = showCard ? DB.cards[s.city] : nil
+            arrival = Arrival(city: s.city, kind: kind, title: c?.title ?? "", food: c?.food ?? "", spots: c?.spots ?? "",
+                              note: s.note, date: dayFormat.string(from: s.date))
+        }
+        if summary != nil { summary = nil }
         stamp = "\(kind)\n\(s.city)\n\(dayFormat.string(from: s.date).dropFirst(5))"
         animate(dt, p, zs)
     }
 
     // 地标弹出动画和特效
     private func animate(_ dt: Double, _ p: SCNVector3, _ zs: CGFloat) {
-        for (k, m) in marks.enumerated() where k <= lastArrived {
-            var s = m.scale.x
-            let dx = camera.position.x - m.position.x, dy = camera.position.y, dz = camera.position.z - m.position.z
-            let want = min(2.2, max(1, sqrt(dx * dx + dy * dy + dz * dz) / 12)) * max(0.45, zs)
-            let age = time - arrivedAt
-            let pop: CGFloat = k == lastArrived && age < 0.5 ? CGFloat(1 + 0.35 * sin(age / 0.5 * .pi)) : 1
-            s += (want * pop - s) * 0.2
-            m.scale = SCNVector3(s, s, s)
-        }
+        updateMarks()
         effects.update(CGFloat(dt), around: SCNVector3(focus.x, 0, focus.z), scale: max(0.4, zs))
     }
 
@@ -314,6 +342,8 @@ final class Store: ObservableObject {
     }
 
     private func show(_ d: Date) {
+        current = d
+        if season == 0 && quarter(month(d)) != shownQuarter { applySeason() }
         let first = stops[0].date, total = stops[stops.count - 1].date.timeIntervalSince(first)
         let text = dayFormat.string(from: d)
         if text != date { date = text; day = "第 \(Int(d.timeIntervalSince(first) / 86400) + 1) 天" }
@@ -356,6 +386,22 @@ final class Store: ObservableObject {
         message = "行程文字已复制"
     }
 
+    private func refreshLabels() {
+        var list: [MapLabel] = []
+        for s in stops {
+            for n in [s.city] + s.via {
+                let c = DB.cities[n]!
+                list.append(MapLabel(text: n, pos: point(c.lng, c.lat), kind: 0))
+            }
+        }
+        labels = showNames ? list + baseLabels : list
+        labelVersion += 1
+    }
+
+    func savePreview() {
+        if let image = preview, savePNG(image, previewName) { message = "已保存" + previewName; preview = nil }
+    }
+
     func applyCamera() {
         let dist = sqrt(camH * camH + camB * camB) * userZoom
         let pitch = min(1.5, max(0.12, atan2(camH, camB) + userPitch))
@@ -363,6 +409,17 @@ final class Store: ObservableObject {
         camera.position = SCNVector3(c.x + sin(userYaw) * cos(pitch) * dist, c.y + sin(pitch) * dist,
                                      c.z + cos(userYaw) * cos(pitch) * dist)
         camera.look(at: c)
+        updateMarks()
+    }
+    // 城市建筑按到镜头的距离缩放，屏幕上大小不变
+    private func updateMarks() {
+        for (k, m) in marks.enumerated() {
+            let depth = -camera.convertPosition(m.position, from: nil).z
+            let age = time - arrivedAt
+            let bounce: CGFloat = k == lastArrived && age < 0.6 ? CGFloat(1 + 0.3 * sin(age / 0.6 * .pi)) : 1
+            let s = k <= lastArrived ? max(0.01, depth) * 0.042 * bounce : 0
+            m.scale = SCNVector3(s, s, s)
+        }
     }
     func zoom(_ factor: CGFloat) { userZoom = min(4, max(0.2, userZoom * factor)); applyCamera() }
     func orbit(_ dx: CGFloat, _ dy: CGFloat) { userYaw -= dx * 0.006; userPitch += dy * 0.005; applyCamera() }
@@ -380,15 +437,26 @@ final class Store: ObservableObject {
         sunNode.eulerAngles = SCNVector3(-(0.25 + day * 0.9), (hour - 12) / 12 * 1.8, 0)
         sunNode.light?.color = NSColor(red: 1, green: CGFloat(0.93 - warm * 0.33), blue: CGFloat(0.82 - warm * 0.5), alpha: 1)
         sunNode.light?.intensity = CGFloat(120 + day * 800)
-        ambNode.light?.color = day > 0.05 ? hex(0xfff4e2) : hex(0x6f86c8)
-        ambNode.light?.intensity = CGFloat(300 + day * 300)
+        ambNode.light?.color = day > 0.05 ? hex(0xffffff) : hex(0x9fb0e0)
+        ambNode.light?.intensity = CGFloat(380 + day * 320)
+        sunNode.light?.intensity = CGFloat(100 + day * 500)
+        // 地图本身不受光照，用叠色表现晨昏和夜晚
+        let d = CGFloat(min(1, day * 2.5))
+        let shade = NSColor(red: 0.55 + 0.45 * d, green: 0.6 + 0.4 * d, blue: 0.75 + 0.25 * d, alpha: 1)
+        world.geometry?.firstMaterial?.multiply.contents = shade
+        world.geometry?.firstMaterial?.lightingModel = .constant
+        applySeason()
     }
 
     private func startTimer() {
         timer?.invalidate()
+        var before = CACurrentMediaTime()
         let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            // 按真实流逝时间推进，掉帧时动作也保持匀速
+            let now = CACurrentMediaTime(), dt = min(0.05, now - before)
+            before = now
             guard let self = self, !self.paused else { return }
-            self.tick(self.rate / 60)
+            self.tick(dt * self.rate)
             self.clock.t = min(self.time, self.clock.duration)
         }
         RunLoop.main.add(t, forMode: .common)
@@ -433,15 +501,28 @@ final class Store: ObservableObject {
         avatar.addChildNode(figure.root)
     }
 
+    private func quarter(_ month: Int) -> Int { month == 12 || month < 3 ? 0 : month < 6 ? 1 : month < 9 ? 2 : 3 }
+    private func month(_ d: Date) -> Int { Calendar.current.component(.month, from: d) }
+
+    // 季节跟随当前行程日期；未出发时跟随第一站日期
     private func applySeason() {
-        var month = season
-        if month == 0 { month = stops.first.map { Calendar.current.component(.month, from: $0.date) } ?? 7 }
-        let q = month == 12 || month < 3 ? 0 : month < 6 ? 1 : month < 9 ? 2 : 3
-        let tint = [rgb(225, 236, 248), rgb(235, 255, 225), rgb(255, 255, 255), rgb(255, 222, 180)][q]
-        terrain.geometry?.firstMaterial?.multiply.contents = tint
-        forest.season(q); effects.setSeason(q)
-        scene.fogColor = [rgb(233, 241, 245), rgb(232, 243, 234), rgb(227, 240, 234), rgb(244, 236, 220)][q]
-        scene.background.contents = [rgb(233, 241, 245), rgb(232, 243, 234), rgb(227, 240, 234), rgb(244, 236, 220)][q]
+        let date = current ?? rows.first.flatMap { dayFormat.date(from: $0.d) } ?? Date()
+        let q = quarter(season == 0 ? month(date) : season)
+        shownQuarter = q
+        let d = CGFloat(min(1, max(0, sin((hour - 6) / 12 * Double.pi)) * 2.5))
+        let night = (r: 0.55 + 0.45 * d, g: 0.6 + 0.4 * d, b: 0.75 + 0.25 * d)
+        let tints: [(CGFloat, CGFloat, CGFloat)] = [(0.93, 0.96, 1), (0.98, 1, 0.97), (1, 1, 1), (1, 0.95, 0.89)]
+        let t = tints[q]
+        let shade = NSColor(red: t.0 * night.r, green: t.1 * night.g, blue: t.2 * night.b, alpha: 1)
+        let plain = NSColor(red: night.r, green: night.g, blue: night.b, alpha: 1)
+        terrain.geometry?.firstMaterial?.diffuse.contents = seasonTexture(mapStyle, q)
+        terrain.geometry?.firstMaterial?.multiply.contents = mapStyle == 0 ? plain : shade
+        world.geometry?.firstMaterial?.multiply.contents = shade
+        forest.season(q)
+        effects.setSeason(showFalling ? q : 2)
+        let skies = [rgb(232, 240, 248), rgb(236, 246, 240), rgb(228, 242, 250), rgb(248, 240, 228)]
+        scene.background.contents = skies[q]
+        scene.fogColor = skies[q]
     }
 
     func addPhoto() {
@@ -457,9 +538,12 @@ final class Store: ObservableObject {
         let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
         renderer.scene = scene; renderer.pointOfView = camera
         let map = renderer.snapshot(atTime: 0, with: CGSize(width: 1400, height: 1440), antialiasingMode: .multisampling4X)
+        map.lockFocus()
+        drawLabels(labels, camera: camera, size: map.size, scale: 1.6)
+        map.unlockFocus()
         let image = makePage(kind, title: title, stops: stops, km: legs.reduce(0) { $0 + $1.km },
                              current: min(max(0, lastArrived), stops.count - 1), map: map, photo: photo)
-        if savePNG(image, kind.rawValue) { message = "已保存" + kind.rawValue }
+        previewName = kind.rawValue; preview = image
     }
 
     func record() {
@@ -485,7 +569,7 @@ final class Store: ObservableObject {
         if !r.ready { return }
         tick(1.0 / Double(Recorder.fps))
         if finished { tail += 1 }
-        r.append(samples: synth.render(44100 / Recorder.fps), header: "\(route)\n\(date)  \(day)", info: info, stamp: stamp,
+        r.append(samples: synth.render(44100 / Recorder.fps), header: "\(route)\n\(date)  \(day)", info: info, stamp: stamp, labels: labels,
                  mark: watermark.isEmpty ? "地图旅行动画 3D" : watermark)
         if tail >= 3 * Recorder.fps {
             timer?.invalidate(); recorder = nil

@@ -10,7 +10,10 @@ final class PlayClock: ObservableObject {
 final class MapSCNView: SCNView {
     weak var store: Store?
     override var acceptsFirstResponder: Bool { true }
-    override func scrollWheel(with e: NSEvent) { store?.zoom(exp(-e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 0.006 : 0.08))) }
+    override func scrollWheel(with e: NSEvent) {
+        if e.hasPreciseScrollingDeltas && !e.modifierFlags.contains(.command) { store?.drag(e.scrollingDeltaX, e.scrollingDeltaY) }
+        else { store?.zoom(exp(-e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 0.006 : 0.08))) }
+    }
     override func magnify(with e: NSEvent) { store?.zoom(1 / max(0.2, 1 + e.magnification)) }
     override func mouseDown(with e: NSEvent) { if e.clickCount == 2 { store?.resetCamera() } }
     override func mouseDragged(with e: NSEvent) {
@@ -30,6 +33,10 @@ struct MapContainer: NSViewRepresentable {
         v.antialiasingMode = .multisampling4X
         v.rendersContinuously = true
         v.preferredFramesPerSecond = 60
+        let overlay = LabelOverlay(frame: v.bounds)
+        overlay.store = store
+        overlay.autoresizingMask = [.width, .height]
+        v.addSubview(overlay)
         return v
     }
     func updateNSView(_ v: MapSCNView, context: Context) {}
@@ -39,23 +46,35 @@ struct TransportBar: View {
     @ObservedObject var s: Store
     @ObservedObject var clock: PlayClock
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Button { s.seek(0) } label: { Image(systemName: "backward.end.fill") }
             Button { s.togglePause() } label: {
-                Image(systemName: s.playing && !s.paused ? "pause.fill" : "play.fill").font(.title2).frame(width: 24)
+                Image(systemName: s.playing && !s.paused ? "pause.fill" : "play.fill")
+                    .font(.title3).foregroundStyle(.white).frame(width: 40, height: 40)
+                    .background(Circle().fill(Theme.gradient))
             }
-            Slider(value: Binding(get: { clock.t }, set: { s.seek($0) }), in: 0...max(1, clock.duration))
-            Text(String(format: "%d:%02d", Int(clock.t) / 60, Int(clock.t) % 60)).monospacedDigit()
+            VStack(spacing: 2) {
+                Slider(value: Binding(get: { clock.t }, set: { s.seek($0) }), in: 0...max(1, clock.duration))
+                GeometryReader { g in
+                    ForEach(Array(s.stationTimes.enumerated()), id: \.offset) { item in
+                        Circle().fill(clock.t >= item.element ? Theme.accent : Color.secondary.opacity(0.4))
+                            .frame(width: 6, height: 6)
+                            .position(x: 10 + (g.size.width - 20) * CGFloat(item.element / max(1, clock.duration)), y: 3)
+                    }
+                }
+                .frame(height: 6)
+            }
+            Text(String(format: "%d:%02d", Int(clock.t) / 60, Int(clock.t) % 60))
+                .font(.system(.callout, design: .rounded)).monospacedDigit().foregroundStyle(.secondary)
             Picker("", selection: $s.rate) {
                 Text("0.5×").tag(0.5); Text("1×").tag(1.0); Text("2×").tag(2.0); Text("4×").tag(4.0)
             }.labelsHidden().frame(width: 70)
             Button { s.resetCamera() } label: { Image(systemName: "scope") }.help("镜头回到跟随（双击地图也可以）")
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 18).padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
-        .shadow(radius: 10)
-        .frame(maxWidth: 640)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .glass(30)
+        .frame(maxWidth: 680)
         .disabled(s.recording)
     }
 }
@@ -63,36 +82,96 @@ struct TransportBar: View {
 struct HUDView: View {
     @ObservedObject var s: Store
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(s.route).font(.headline)
-                Text(s.date).font(.system(size: 34, weight: .heavy, design: .rounded)).foregroundStyle(.orange)
-                    .contentTransition(.numericText())
-                Text(s.day).font(.caption).foregroundStyle(.secondary)
-                ProgressView(value: min(1, max(0, s.progress))).tint(.orange).frame(width: 220)
-            }
-            .padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18)).shadow(radius: 8)
+        ZStack {
+            header.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if !s.stamp.isEmpty {
-                Text(s.stamp).font(.system(size: 18, weight: .bold, design: .serif)).multilineTextAlignment(.center)
-                    .foregroundStyle(.red).frame(width: 112, height: 112)
-                    .overlay(Circle().stroke(Color.red, lineWidth: 3)).rotationEffect(.degrees(-12))
+                Text(s.stamp).font(.system(size: 17, weight: .heavy, design: .serif)).multilineTextAlignment(.center)
+                    .foregroundStyle(Theme.accent).frame(width: 108, height: 108)
+                    .background(Circle().fill(.white.opacity(0.85)))
+                    .overlay(Circle().strokeBorder(Theme.accent, lineWidth: 3).padding(5))
+                    .rotationEffect(.degrees(-10)).shadow(radius: 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
-            if !s.info.isEmpty {
-                Text(s.info).lineSpacing(7).padding(18).frame(maxWidth: 360, alignment: .leading)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18)).shadow(radius: 10)
-                    .padding(.bottom, 64)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            Group {
+                if let t = s.summary { summaryCard(t) }
+                else if let a = s.arrival, !s.info.isEmpty { arrivalCard(a) }
+            }
+            .padding(.bottom, 76)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .transition(.move(edge: .trailing).combined(with: .opacity))
+        }
+        .padding(22)
+        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: s.stamp)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(s.route).font(.system(size: 15, weight: .semibold))
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(s.date).font(.system(size: 32, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Theme.gradient).contentTransition(.numericText())
+                Text(s.day).font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+            }
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.1)).frame(width: 240, height: 5)
+                Capsule().fill(Theme.gradient).frame(width: 240 * CGFloat(min(1, max(0, s.progress))), height: 5)
             }
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(18).glass()
+    }
+
+    private func line(_ symbol: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol).foregroundStyle(Theme.accent).frame(width: 18)
+            Text(text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func arrivalCard(_ a: Arrival) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(a.kind) · \(a.date)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(a.city).font(.system(size: 38, weight: .black, design: .serif))
+            if !a.title.isEmpty {
+                Text(a.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent)
+                Divider()
+                line("fork.knife", a.food)
+                line("camera.fill", a.spots)
+            }
+            if !a.note.isEmpty { line("note.text", a.note) }
+        }
+        .padding(22).frame(width: 320, alignment: .leading).glass(24)
+    }
+
+    private func tile(_ value: Int, _ unit: String) -> some View {
+        VStack {
+            Text("\(value)").font(.system(size: 30, weight: .heavy, design: .rounded)).foregroundStyle(Theme.gradient)
+            Text(unit).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func summaryCard(_ t: Summary) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("旅行总结").font(.system(size: 24, weight: .black, design: .serif))
+            HStack { tile(t.days, "天"); tile(t.cities, "座城市"); tile(t.km, "公里") }
+            ForEach(Array(t.modes.enumerated()), id: \.offset) { item in
+                let m = item.element
+                HStack {
+                    Image(systemName: Theme.modeSymbol(m.0)).foregroundStyle(Theme.accent).frame(width: 20)
+                    Spacer()
+                    Text("\(m.1) 公里").monospacedDigit()
+                }
+            }
+        }
+        .padding(22).frame(width: 320).glass(24)
     }
 }
 
 struct RowView: View {
     @Binding var row: Row
     let index: Int
+    let onDelete: () -> Void
+    @State private var calendarShown = false
     private var matches: [String] {
         let q = row.c.trimmingCharacters(in: .whitespaces)
         if q.isEmpty || DB.cities[q] != nil { return [] }
@@ -102,57 +181,94 @@ struct RowView: View {
         Binding(get: { dayFormat.date(from: row.d) ?? Date() }, set: { row.d = dayFormat.string(from: $0) })
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("\(index + 1)").font(.caption.bold()).foregroundStyle(.white)
-                    .frame(width: 20, height: 20).background(Circle().fill(Color.orange))
-                TextField("城市", text: $row.c).font(.headline)
-                if index > 0 {
-                    Picker("", selection: $row.m) {
-                        Text("🚗").tag("car"); Text("🚆").tag("train"); Text("✈️").tag("plane")
-                    }.pickerStyle(.segmented).labelsHidden().frame(width: 110)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            if index > 0 {
+                Picker("", selection: $row.m) {
+                    Label("自驾", systemImage: "car.fill").tag("car")
+                    Label("火车", systemImage: "tram.fill").tag("train")
+                    Label("飞机", systemImage: "airplane").tag("plane")
+                }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 30)
+            }
+            card
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text("\(index + 1)").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                    .frame(width: 24, height: 24).background(Circle().fill(Theme.gradient))
+                TextField("输入城市", text: $row.c).textFieldStyle(.plain).font(.system(size: 19, weight: .bold))
+                Button(role: .destructive, action: onDelete) { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.tertiary).help("删除此地点")
             }
             if !matches.isEmpty {
                 HStack { ForEach(matches, id: \.self) { n in Button(n) { row.c = n }.controlSize(.small) } }
             }
             HStack {
-                if row.d.isEmpty {
-                    Button("途经点 · 设置日期") { row.d = dayFormat.string(from: Date()) }.controlSize(.small)
-                } else {
-                    DatePicker("", selection: date, displayedComponents: .date).labelsHidden()
-                    if index > 0 { Button("改为途经") { row.d = "" }.controlSize(.small) }
+                Button {
+                    if row.d.isEmpty { row.d = dayFormat.string(from: Date()) }
+                    calendarShown = true
+                } label: {
+                    Label(row.d.isEmpty ? "途经点" : row.d, systemImage: "calendar")
                 }
+                .popover(isPresented: $calendarShown, arrowEdge: .trailing) {
+                    DatePicker("", selection: date, displayedComponents: .date)
+                        .datePickerStyle(.graphical).labelsHidden()
+                        .environment(\.locale, Locale(identifier: "zh_CN"))
+                        .scaleEffect(1.4).frame(width: 220, height: 230).padding()
+                }
+                if index > 0 && !row.d.isEmpty { Button("改为途经") { row.d = "" }.controlSize(.small) }
                 Spacer()
                 Picker("", selection: $row.s) {
                     Text("短停").tag("0.6"); Text("正常").tag("1"); Text("久留").tag("1.6")
                 }.labelsHidden().frame(width: 76)
             }
-            TextField("备注", text: $row.n).font(.callout)
+            TextField("写点备注…", text: $row.n).textFieldStyle(.plain).font(.callout).foregroundStyle(.secondary)
         }
-        .textFieldStyle(.roundedBorder)
-        .padding(.vertical, 6)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
     }
 }
 
 struct TripList: View {
     @ObservedObject var s: Store
     var body: some View {
-        List {
-            TextField("旅程名称", text: $s.title).textFieldStyle(.roundedBorder)
-            ForEach($s.rows) { $row in
-                RowView(row: $row, index: s.rows.firstIndex { $0.id == row.id } ?? 0)
-                    .contextMenu { Button("删除此地点", role: .destructive) { s.rows.removeAll { $0.id == row.id } } }
+        VStack(spacing: 0) {
+            List {
+                TextField("给这段旅程起个名字", text: $s.title)
+                    .textFieldStyle(.plain).font(.system(size: 22, weight: .heavy, design: .serif))
+                    .listRowSeparator(.hidden)
+                ForEach($s.rows) { $row in
+                    RowView(row: $row, index: s.rows.firstIndex { $0.id == row.id } ?? 0,
+                            onDelete: { s.rows.removeAll { $0.id == row.id } })
+                        .listRowSeparator(.hidden)
+                }
+                .onMove { s.rows.move(fromOffsets: $0, toOffset: $1) }
+                Button { s.rows.append(Row()) } label: {
+                    Label("添加地点", systemImage: "plus").frame(maxWidth: .infinity).padding(.vertical, 8)
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5])))
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.accent).listRowSeparator(.hidden)
             }
-            .onMove { s.rows.move(fromOffsets: $0, toOffset: $1) }
-            Button { s.rows.append(Row()) } label: { Label("添加地点", systemImage: "plus.circle.fill") }
-            Menu("经典线路") {
-                ForEach(0..<presets.count, id: \.self) { i in Button(presets[i].name) { s.usePreset(i) } }
+            HStack {
+                Menu("经典线路") {
+                    ForEach(0..<presets.count, id: \.self) { i in Button(presets[i].name) { s.usePreset(i) } }
+                }
+                Menu("已保存") {
+                    ForEach(s.saved.keys.sorted(), id: \.self) { k in Button(k) { s.apply(s.saved[k]!) } }
+                }
+                Button("保存") { s.save() }
             }
-            Menu("已保存的行程") {
-                ForEach(s.saved.keys.sorted(), id: \.self) { k in Button(k) { s.apply(s.saved[k]!) } }
+            .padding(.horizontal, 14).padding(.top, 8)
+            Button { s.play() } label: {
+                Label("开始旅行", systemImage: "paperplane.fill").font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white).frame(maxWidth: .infinity).padding(.vertical, 12)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.gradient))
             }
-            Text("拖动可排序，右键可删除").font(.caption).foregroundStyle(.secondary)
+            .buttonStyle(.plain).padding(14)
         }
     }
 }
@@ -168,6 +284,12 @@ struct LookForm: View {
                 }
                 Slider(value: $s.hour, in: 0...24) { Text("时间") }
                 Picker("视角", selection: $s.view) { Text("默认").tag(0); Text("低角度").tag(1); Text("俯瞰").tag(2); Text("侧面").tag(3) }
+            }
+            Section("图层") {
+                Toggle("地名文字", isOn: $s.showNames)
+                Toggle("树木", isOn: $s.showTrees)
+                Toggle("河流与山脉", isOn: $s.showScenery)
+                Toggle("季节飘落（雪花、花瓣、落叶）", isOn: $s.showFalling)
             }
             Section("小人") {
                 ColorPicker("发色", selection: $s.look.hair)
@@ -236,6 +358,19 @@ struct ContentView: View {
             detail
         }
         .frame(minWidth: 1100, minHeight: 700)
+        .sheet(isPresented: Binding(get: { s.preview != nil }, set: { if !$0 { s.preview = nil } })) {
+            VStack(spacing: 12) {
+                if let image = s.preview {
+                    Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 760, maxHeight: 620)
+                }
+                HStack {
+                    Button("关闭") { s.preview = nil }.keyboardShortcut(.cancelAction)
+                    Button("保存图片…") { s.savePreview() }.keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(20)
+        }
+        .tint(Theme.accent)
         .navigationTitle(s.title.isEmpty ? "地图旅行动画" : s.title)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -250,6 +385,9 @@ struct ContentView: View {
     private var detail: some View {
         ZStack(alignment: .bottom) {
             MapContainer(store: s)
+            if s.mapStyle == 1 {
+                Rectangle().strokeBorder(Color(red: 0.36, green: 0.27, blue: 0.18), lineWidth: 12).allowsHitTesting(false)
+            }
             HUDView(s: s).allowsHitTesting(false)
             TransportBar(s: s, clock: s.clock).padding(.bottom, 16).padding(.horizontal, 20)
         }

@@ -37,6 +37,10 @@ struct Figure {
     init(_ look: Look) {
         let skin = rgb(255, 214, 176), shirt = NSColor(look.shirt), hair = NSColor(look.hair)
         root.addChildNode(person)
+        let disc = SCNCylinder(radius: 0.34, height: 0.004)
+        disc.firstMaterial?.lightingModel = .constant
+        let shadow = add(root, disc, NSColor.black.withAlphaComponent(0.18), 0, 0.005, 0)
+        shadow.name = "shadow"
         _ = add(person, SCNCapsule(capRadius: 0.13, height: 0.36), shirt, 0, 0.4, 0)
         _ = add(person, SCNSphere(radius: 0.17), skin, 0, 0.72, 0)
         _ = add(person, SCNSphere(radius: 0.175), hair, 0, 0.76, -0.035)
@@ -97,10 +101,14 @@ struct Figure {
     }
 
     // mode 为 nil 表示下车站立
-    func show(_ mode: String?, phase: Double) {
+    func show(_ mode: String?, phase: Double, bank: CGFloat) {
+        // 汽车颠簸、火车轻摇、飞机转弯时侧倾
+        root.position.y = mode == "car" ? abs(CGFloat(sin(phase * 1.6))) * 0.035 : mode == "plane" ? CGFloat(sin(phase * 0.35)) * 0.05 : 0
+        root.eulerAngles.z = mode == "plane" ? max(-0.5, min(0.5, -bank * 2)) : mode == "train" ? CGFloat(sin(phase)) * 0.015 : 0
         let seat: [String: (CGFloat, CGFloat)] = ["car": (0.22, -0.08), "train": (0.3, 0), "plane": (0.18, -0.05)]
         let at = mode.flatMap { seat[$0] } ?? (0, 0)
         person.position = SCNVector3(0, at.0, at.1)
+        root.childNode(withName: "shadow", recursively: false)?.isHidden = mode == "plane"
         for (k, r) in rides { r.isHidden = k != mode }
         let swing = CGFloat(sin(phase)) * 0.2
         for (i, l) in limbs.enumerated() {

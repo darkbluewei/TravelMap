@@ -1,0 +1,77 @@
+import SceneKit
+import AppKit
+
+// 屏幕文字：缩放地图时字号不变，重叠的自动隐藏
+struct MapLabel { let text: String; let pos: SCNVector3; let kind: Int }  // 0 行程站点 1 省 2 名胜 3 城市
+
+let baseLabels: [MapLabel] = {
+    var list: [MapLabel] = []
+    var best: [String: [(Double, Double)]] = [:]
+    for r in chinaRings where r.pts.count > (best[r.name]?.count ?? 0) { best[r.name] = r.pts }
+    for (name, p) in best where !name.isEmpty {
+        let xs = p.map { $0.0 }, ys = p.map { $0.1 }
+        list.append(MapLabel(text: name, pos: point((xs.min()! + xs.max()!) / 2, (ys.min()! + ys.max()!) / 2), kind: 1))
+    }
+    let places: [(String, Double, Double)] = [("长江", 111.5, 30.9), ("黄河", 108.4, 40.9), ("珠江", 109.8, 23.9), ("泰山", 117.1, 36.8),
+        ("华山", 110.1, 35.0), ("黄山", 118.2, 30.7), ("峨眉山", 103.3, 30.0), ("长白山", 128.1, 42.6), ("珠峰", 86.9, 28.6),
+        ("天山", 84, 44.3), ("昆仑山", 88, 36.9), ("秦岭", 108, 34.5), ("太行山", 113.6, 38.7)]
+    for p in places { list.append(MapLabel(text: p.0, pos: point(p.1, p.2), kind: 2)) }
+    for name in DB.cities.keys.sorted() {
+        let c = DB.cities[name]!
+        list.append(MapLabel(text: name, pos: point(c.lng, c.lat), kind: 3))
+    }
+    return list
+}()
+
+func drawLabels(_ labels: [MapLabel], camera: SCNNode, size: CGSize, scale: CGFloat) {
+    let fov = camera.camera?.fieldOfView ?? 48
+    let f = size.height / 2 / tan(fov * .pi / 360)
+    var used: [CGRect] = []
+    let styles: [(CGFloat, NSFont.Weight, Int)] = [(15, .bold, 0x1d1d1f), (13, .semibold, 0x6e5f4b), (12, .medium, 0x2b6c8f), (11, .regular, 0x55585c)]
+    for label in labels {
+        let p = camera.convertPosition(label.pos, from: nil)
+        if p.z >= -0.1 { continue }
+        if label.kind == 3 && -p.z > 20 { continue }
+        let x = size.width / 2 + p.x / -p.z * f, y = size.height / 2 + p.y / -p.z * f
+        if x < 0 || y < 0 || x > size.width || y > size.height { continue }
+        let st = styles[label.kind]
+        let font = NSFont.systemFont(ofSize: st.0 * scale, weight: st.1)
+        let text = label.text as NSString
+        let box = text.size(withAttributes: [.font: font])
+        let rect = CGRect(x: x - box.width / 2, y: y + (label.kind == 0 ? 50 * scale : -box.height / 2), width: box.width, height: box.height)
+        let area = rect.insetBy(dx: -5 * scale, dy: -3 * scale)
+        if used.contains(where: { $0.intersects(area) }) { continue }
+        used.append(area)
+        if label.kind == 0 {
+            NSColor.white.withAlphaComponent(0.93).setFill()
+            NSBezierPath(roundedRect: area.insetBy(dx: -4, dy: -1), xRadius: area.height / 2, yRadius: area.height / 2).fill()
+        } else {
+            text.draw(at: rect.origin, withAttributes: [.font: font, .strokeColor: NSColor.white.withAlphaComponent(0.8), .strokeWidth: 22])
+        }
+        text.draw(at: rect.origin, withAttributes: [.font: font, .foregroundColor: hex(st.2)])
+    }
+}
+
+final class LabelOverlay: NSView {
+    weak var store: Store?
+    private var timer: Timer?
+    private var last = SCNMatrix4Identity
+    private var version = -1
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidMoveToWindow() {
+        timer?.invalidate()
+        if window == nil { return }
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            guard let self = self, let s = self.store else { return }
+            if !SCNMatrix4EqualToMatrix4(self.last, s.camera.transform) || self.version != s.labelVersion {
+                self.last = s.camera.transform; self.version = s.labelVersion; self.needsDisplay = true
+            }
+        }
+        RunLoop.main.add(t, forMode: .common); timer = t
+    }
+    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let s = store else { return }
+        drawLabels(s.labels, camera: s.camera, size: bounds.size, scale: 1)
+    }
+}

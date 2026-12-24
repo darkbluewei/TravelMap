@@ -5,7 +5,18 @@ let HGW = 390, HGH = 228
 let heights: [UInt8] = {
     guard let u = Bundle.main.url(forResource: "height", withExtension: "bin"),
           let d = try? Data(contentsOf: u), d.count >= HGW * HGH else { return Array(repeating: 0, count: HGW * HGH) }
-    return Array(d)
+    var a = Array(d.prefix(HGW * HGH)).map { Int($0) }
+    for _ in 0..<2 {
+        let src = a
+        for j in 1..<(HGH - 1) {
+            for i in 1..<(HGW - 1) {
+                var sum = 0
+                for dj in -1...1 { for di in -1...1 { sum += src[(j + dj) * HGW + i + di] } }
+                a[j * HGW + i] = sum / 9
+            }
+        }
+    }
+    return a.map { UInt8($0) }
 }()
 
 func point(_ lng: Double, _ lat: Double, lift: Double = 0) -> SCNVector3 {
@@ -22,11 +33,26 @@ func rgb(_ r: Int, _ g: Int, _ b: Int) -> NSColor {
 }
 
 // 地形贴图：高度分层设色 + 山体阴影 + 省界
-func mapTexture(_ style: Int = 0) -> CGImage? {
+private var textureCache: [Int: CGImage] = [:]
+func seasonTexture(_ style: Int, _ q: Int) -> CGImage? {
+    let key = style * 4 + (style == 0 ? q : 0)
+    if let image = textureCache[key] { return image }
+    let image = mapTexture(style, q)
+    textureCache[key] = image
+    return image
+}
+
+func mapTexture(_ style: Int, _ q: Int) -> CGImage? {
     let inkRamp: [(Double, [Double])] = [(0, [238, 230, 208]), (0.25, [216, 208, 188]), (0.55, [160, 156, 142]), (1, [80, 82, 78])]
-    let toonRamp: [(Double, [Double])] = [(0, [150, 218, 120]), (0.15, [184, 226, 118]), (0.4, [250, 214, 120]), (0.7, [222, 160, 104]), (1, [255, 255, 255])]
-    let terrainRamp: [(Double, [Double])] = [(0, [168, 200, 140]), (0.1, [196, 212, 148]), (0.25, [226, 208, 148]),
-        (0.45, [205, 170, 120]), (0.7, [170, 140, 118]), (1, [246, 244, 240])]
+    let toonRamp: [(Double, [Double])] = [(0, [178, 228, 150]), (0.15, [206, 234, 150]), (0.4, [252, 228, 150]), (0.7, [236, 188, 140]), (1, [255, 255, 255])]
+    // 冬 春 夏 秋 四套地表配色
+    let seasonColors: [[[Double]]] = [
+        [[226, 232, 234], [232, 237, 240], [238, 240, 242], [228, 229, 232], [240, 243, 247], [255, 255, 255]],
+        [[196, 230, 174], [210, 236, 180], [228, 236, 184], [226, 218, 184], [214, 202, 188], [248, 248, 246]],
+        [[164, 208, 150], [184, 216, 154], [220, 222, 162], [224, 204, 160], [206, 186, 166], [244, 242, 238]],
+        [[232, 210, 156], [236, 204, 142], [232, 190, 132], [216, 170, 128], [196, 166, 148], [246, 242, 238]]]
+    let stops: [Double] = [0, 0.1, 0.25, 0.45, 0.7, 1]
+    let terrainRamp: [(Double, [Double])] = stops.enumerated().map { ($0.element, seasonColors[q][$0.offset]) }
     let ramp = style == 1 ? inkRamp : style == 2 ? toonRamp : terrainRamp
     var px = [UInt8](repeating: 255, count: HGW * HGH * 4)
     for j in 0..<HGH {
@@ -38,7 +64,7 @@ func mapTexture(_ style: Int = 0) -> CGImage? {
             let lo = ramp[n - 1], hi = ramp[n]
             let t = min(1, max(0, (h - lo.0) / (hi.0 - lo.0)))
             let nw = Int(heights[max(0, j - 1) * HGW + max(0, i - 1)])
-            let shade = min(1.18, max(0.72, 1 + Double(Int(heights[k]) - nw) / 70))
+            let shade = min(1.06, max(0.93, 1 + Double(Int(heights[k]) - nw) / 300))
             for c in 0..<3 {
                 px[k * 4 + c] = UInt8(min(255, (lo.1[c] + (hi.1[c] - lo.1[c]) * t) * shade))
             }
@@ -50,17 +76,17 @@ func mapTexture(_ style: Int = 0) -> CGImage? {
           let small = CGImage(width: HGW, height: HGH, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: HGW * 4,
               space: space, bitmapInfo: CGBitmapInfo(rawValue: info), provider: provider,
               decode: nil, shouldInterpolate: true, intent: .defaultIntent),
-          let ctx = CGContext(data: nil, width: 2600, height: 1520, bitsPerComponent: 8, bytesPerRow: 0,
+          let ctx = CGContext(data: nil, width: 3900, height: 2280, bitsPerComponent: 8, bytesPerRow: 0,
               space: space, bitmapInfo: info) else { return nil }
     ctx.interpolationQuality = .high
-    func pts(_ r: Ring) -> [CGPoint] { r.pts.map { CGPoint(x: ($0.0 - 72) * 40, y: ($0.1 - 16) * 40) } }
+    func pts(_ r: Ring) -> [CGPoint] { r.pts.map { CGPoint(x: ($0.0 - 72) * 60, y: ($0.1 - 16) * 60) } }
     ctx.saveGState()
     for r in chinaRings { ctx.addLines(between: pts(r)); ctx.closePath() }
     ctx.clip()
-    ctx.draw(small, in: CGRect(x: 0, y: 0, width: 2600, height: 1520))
+    ctx.draw(small, in: CGRect(x: 0, y: 0, width: 3900, height: 2280))
     ctx.restoreGState()
-    ctx.setStrokeColor(rgb(120, 80, 50).withAlphaComponent(0.7).cgColor)
-    ctx.setLineWidth(2)
+    ctx.setStrokeColor(rgb(140, 128, 110).withAlphaComponent(0.55).cgColor)
+    ctx.setLineWidth(1.6)
     for r in chinaRings { ctx.addLines(between: pts(r)); ctx.strokePath() }
     return ctx.makeImage()
 }
@@ -87,10 +113,11 @@ func terrainNode() -> SCNNode {
     }
     let g = SCNGeometry(sources: [SCNGeometrySource(vertices: v), SCNGeometrySource(normals: nor),
         SCNGeometrySource(textureCoordinates: uv)], elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
-    g.firstMaterial?.diffuse.contents = mapTexture()
+    g.firstMaterial?.diffuse.contents = seasonTexture(0, 2)
     g.firstMaterial?.diffuse.mipFilter = .linear
+    g.firstMaterial?.diffuse.maxAnisotropy = 16
     g.firstMaterial?.isDoubleSided = true
-    g.firstMaterial?.lightingModel = .lambert
+    g.firstMaterial?.lightingModel = .constant
     return SCNNode(geometry: g)
 }
 
