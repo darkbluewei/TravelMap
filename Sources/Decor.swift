@@ -61,7 +61,7 @@ func ambienceNode() -> SCNNode {
         let under = SCNPlane(width: w, height: w / 2)
         under.materials = [flatMaterial(shades[i % 3])]
         let shadow = SCNNode(geometry: under)
-        shadow.position = SCNVector3(0.8, 0.95, -0.5)
+        shadow.position = SCNVector3(0.8, 2.75, -0.5)
         shadow.eulerAngles.x = -.pi / 2
         shadow.castsShadow = false
         shadow.renderingOrder = 20

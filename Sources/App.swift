@@ -76,7 +76,7 @@ final class Store: ObservableObject {
     @Published var hour = 15.5 { didSet { applyLight() } }
     let clock = PlayClock()
     private let sunNode = SCNNode(), ambNode = SCNNode()
-    private var camH: CGFloat = 42, camB: CGFloat = 16
+    private var camH: CGFloat = 32, camB: CGFloat = 27
     private var userZoom: CGFloat = 1, userYaw: CGFloat = 0, userPitch: CGFloat = 0
     private var pan = CGPoint.zero
     @Published var playing = false
@@ -271,11 +271,10 @@ final class Store: ObservableObject {
                 let zs = zoomFactor(leg)
                 avatar.position = p
                 avatar.eulerAngles.y = heading
-                avatar.scale = SCNVector3(zs * 1.3, zs * 1.3, zs * 1.3)
-                figure.show(leg.mode, phase: time * 9, bank: turn)
+                                figure.show(leg.mode, phase: time * 9, bank: turn)
                 synth.mood = 1; synth.ride = leg.mode
                 synth.bpm = leg.mode == "car" ? 100 : leg.mode == "train" ? 112 : 124
-                effects.puff(p, zs, leg.mode)
+                effects.puff(p, zs * 0.55, leg.mode)
                 // 网页版的跟随镜头：长途中段拉高，目光略超前
                 let len = leg.cum.last!
                 let tt = min(1, max(0, (len - 8) / 22))
@@ -344,11 +343,10 @@ final class Store: ObservableObject {
         avatar.position = p
         heading *= CGFloat(exp(-dt * 6))
         avatar.eulerAngles.y = heading
-        avatar.scale = SCNVector3(zs * 1.3, zs * 1.3, zs * 1.3)
-        figure.show(nil, phase: 0, bank: 0)
+                figure.show(nil, phase: 0, bank: 0)
         let hop = time - arrivedAt
         if hop < 0.7 { avatar.position.y += CGFloat(sin(hop / 0.7 * .pi)) * 0.5 * zs }
-        aim(SCNVector3(p.x, 0.4 * zs, p.z), 4.6 * zs, 7 * zs, dt)
+        aim(SCNVector3(p.x, p.y + 0.3 * zs, p.z), 4.6 * zs, 7 * zs, dt)
         // 到站后绕着人物缓慢环绕
         cineTarget = -0.4 + CGFloat(min(4, time - arrivedAt)) * 0.2
         route = "到达 \(s.city)"
@@ -458,6 +456,19 @@ final class Store: ObservableObject {
     }
     // 城市建筑按到镜头的距离缩放，屏幕上大小不变
     private func updateMarks() {
+        // 航线固定线宽：半径随到镜头的距离缩放（彩色线约 5 点，白边约 8 点）
+        for group in trails.joined() where group.childNodes.count == 2 {
+            let line = group.childNodes[0], edge = group.childNodes[1]
+            guard let a = line.geometry as? SCNCylinder, let b = edge.geometry as? SCNCylinder else { continue }
+            let depth = max(0.01, -camera.convertPosition(line.position, from: nil).z)
+            let core = depth * 0.0027, rim = depth * 0.0045
+            line.scale = SCNVector3(core / a.radius, 1, core / a.radius)
+            edge.scale = SCNVector3(rim / b.radius, 1, rim / b.radius)
+            edge.position.y = line.position.y - core
+        }
+        // 人物和交通工具同样按屏幕尺寸缩放，远近看起来一样大
+        let a = max(0.01, -camera.convertPosition(avatar.position, from: nil).z) * 0.04
+        avatar.scale = SCNVector3(a, a, a)
         for (k, m) in marks.enumerated() {
             let depth = -camera.convertPosition(m.position, from: nil).z
             let age = time - arrivedAt
@@ -467,14 +478,20 @@ final class Store: ObservableObject {
         }
     }
     func zoom(_ factor: CGFloat) { userZoom = min(4, max(0.2, userZoom * factor)); applyCamera() }
-    func orbit(_ dx: CGFloat, _ dy: CGFloat) { userYaw -= dx * 0.006; userPitch += dy * 0.005; applyCamera() }
+    func orbit(_ dx: CGFloat, _ dy: CGFloat) { userYaw += dx * 0.006; userPitch -= dy * 0.005; applyCamera() }
     func drag(_ dx: CGFloat, _ dy: CGFloat) {
         let k = sqrt(camH * camH + camB * camB) * userZoom * 0.0015
         pan.x += (-dx * cos(userYaw) - dy * sin(userYaw)) * k
         pan.y += (dx * sin(userYaw) - dy * cos(userYaw)) * k
         applyCamera()
     }
-    func resetCamera() { cineYaw = 0; cineTarget = 0; userZoom = 1; userYaw = 0; userPitch = 0; pan = .zero; applyCamera() }
+    func resetCamera() {
+        cineYaw = 0; cineTarget = 0; userZoom = 1; userYaw = 0; userPitch = 0; pan = .zero
+        if !playing { focus = SCNVector3(-1, 0, 0); camH = 32; camB = 27 }
+        applyCamera()
+    }
+    // 俯视地图 / 立体地形 切换
+    func toggleTilt() { userPitch = userPitch > 0.2 ? 0 : 0.9; applyCamera() }
 
     func applyLight() {
         let day = max(0, sin((hour - 6) / 12 * Double.pi))

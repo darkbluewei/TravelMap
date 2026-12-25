@@ -35,6 +35,14 @@ final class Effects {
         root.addChildNode(trail); root.addChildNode(weather)
     }
 
+    private func glowMaterial(_ color: NSColor) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = color
+        m.writesToDepthBuffer = false
+        return m
+    }
+
     private func emit(_ system: SCNParticleSystem, at p: SCNVector3) {
         let n = SCNNode(); n.position = p
         n.addParticleSystem(system)
@@ -58,10 +66,28 @@ final class Effects {
     }
 
     func burst(_ p: SCNVector3, _ k: CGFloat) {
-        let colors = [0xff5e78, 0xffc53d, 0x5ad1ff, 0x7ee08a, 0xc59bff]
+        let colors = [0xe8203f, 0xff8a00, 0x0a7cff, 0x12a84b, 0x8a35e8]
+        // 地面扩散光圈
+        for i in 0..<4 {
+            let ring = SCNTorus(ringRadius: 0.5 * k, pipeRadius: 0.035 * k)
+            ring.materials = [glowMaterial(hex(0xff5a2a))]
+            let n = SCNNode(geometry: ring)
+            n.position = SCNVector3(p.x, p.y + 0.06, p.z)
+            n.scale = SCNVector3(0.2, 0.2, 0.2); n.opacity = 0; n.castsShadow = false
+            root.addChildNode(n)
+            n.runAction(.sequence([.wait(duration: Double(i) * 0.45), .fadeOpacity(to: 1, duration: 0.01),
+                .group([.scale(to: 3.2, duration: 1.4), .fadeOut(duration: 1.4)]), .removeFromParentNode()]))
+        }
+        // 冲天光柱
+        let column = SCNCylinder(radius: 0.22 * k, height: 3.6 * k)
+        column.materials = [glowMaterial(hex(0xffb020))]
+        let beam = SCNNode(geometry: column)
+        beam.position = SCNVector3(p.x, p.y + 1.8 * k, p.z); beam.opacity = 0; beam.castsShadow = false
+        root.addChildNode(beam)
+        beam.runAction(.sequence([.fadeOpacity(to: 0.45, duration: 0.25), .wait(duration: 0.5), .fadeOut(duration: 1.1), .removeFromParentNode()]))
         // 三朵升空礼花（叠加发光）
         for i in 0..<3 {
-            let s = oneShot(hex(colors[(i * 2) % 5]), 220, glowSprite, 0.07 * k)
+            let s = oneShot(hex(colors[(i * 2) % 5]), 320, glowSprite, 0.14 * k)
             s.particleVelocity = 1.9 * k
             s.particleVelocityVariation = 0.5 * k
             s.particleLifeSpan = 1.5
@@ -74,7 +100,7 @@ final class Effects {
         }
         // 飘落彩纸
         for c in colors {
-            let s = oneShot(hex(c), 26, paperSprite, 0.06 * k)
+            let s = oneShot(hex(c), 40, paperSprite, 0.11 * k)
             s.emittingDirection = SCNVector3(0, 1, 0)
             s.spreadingAngle = 55
             s.particleVelocity = 3.2 * k
@@ -91,7 +117,7 @@ final class Effects {
 
     func puff(_ p: SCNVector3, _ k: CGFloat, _ mode: String) {
         trail.position = SCNVector3(p.x, p.y + 0.08 * k, p.z)
-        smoke.particleColor = mode == "car" ? hex(0xd6bd8e) : .white
+        smoke.particleColor = mode == "car" ? hex(0xa8763e) : mode == "train" ? hex(0x6f7f95) : hex(0x3d8bff)
         smoke.particleSize = (mode == "plane" ? 0.12 : 0.17) * k
         smoke.particleSizeVariation = 0.06 * k
         smoke.particleVelocity = mode == "plane" ? 0.02 : 0.3 * k

@@ -12,9 +12,12 @@ let baseLabels: [MapLabel] = {
         let xs = p.map { $0.0 }, ys = p.map { $0.1 }
         list.append(MapLabel(text: name, pos: point((xs.min()! + xs.max()!) / 2, (ys.min()! + ys.max()!) / 2), kind: 1))
     }
-    let places: [(String, Double, Double)] = [("长江", 111.5, 30.9), ("黄河", 108.4, 40.9), ("珠江", 109.8, 23.9), ("泰山", 117.1, 36.8),
-        ("华山", 110.1, 35.0), ("黄山", 118.2, 30.7), ("峨眉山", 103.3, 30.0), ("长白山", 128.1, 42.6), ("珠峰", 86.9, 28.6),
-        ("天山", 84, 44.3), ("昆仑山", 88, 36.9), ("秦岭", 108, 34.5), ("太行山", 113.6, 38.7)]
+    for m in famousPeaks {
+        let p = point(m.lng, m.lat)
+        list.insert(MapLabel(text: "▲ " + m.name, pos: SCNVector3(p.x, p.y + m.height + 0.2, p.z), kind: 2), at: 0)
+    }
+    let places: [(String, Double, Double)] = [("长江", 111.5, 30.9), ("黄河", 108.4, 40.9), ("珠江", 109.8, 23.9), ("峨眉山", 103.3, 30.0),
+        ("长白山", 128.1, 42.6), ("珠峰", 86.9, 28.6), ("天山", 84, 44.3), ("昆仑山", 88, 36.9), ("秦岭", 108, 34.5), ("太行山", 113.6, 38.7)]
     for p in places { list.append(MapLabel(text: p.0, pos: point(p.1, p.2), kind: 2)) }
     for name in DB.cities.keys.sorted() {
         let c = DB.cities[name]!

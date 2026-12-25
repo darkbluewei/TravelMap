@@ -134,6 +134,7 @@ func hex(_ v: Int) -> NSColor { rgb(v >> 16 & 255, v >> 8 & 255, v & 255) }
 func sceneryNode() -> SCNNode {
     let root = SCNNode()
     root.addChildNode(riverNode())
+    root.addChildNode(famousNode())
     for line in DB.text("mountains") {
         let v = line.split(separator: ",").compactMap { Double($0) }
         if v.count != 4 { continue }
@@ -143,6 +144,35 @@ func sceneryNode() -> SCNNode {
             n.position = SCNVector3(p.x + dx * k, p.y - 0.02, p.z + dz * k)
             root.addChildNode(n)
         }
+    }
+    return root
+}
+
+let famousPeaks: [(name: String, lng: Double, lat: Double, height: CGFloat)] = [
+    ("东岳泰山", 117.10, 36.26, 1.25), ("西岳华山", 110.09, 34.48, 1.4), ("南岳衡山", 112.69, 27.25, 1.15),
+    ("北岳恒山", 113.73, 39.67, 1.2), ("中岳嵩山", 113.02, 34.51, 1.05), ("黄山", 118.17, 30.13, 1.3),
+    ("庐山", 115.99, 29.55, 1.1), ("雁荡山", 121.06, 28.38, 0.95)]
+
+func famousNode() -> SCNNode {
+    let root = SCNNode()
+    for (i, m) in famousPeaks.enumerated() {
+        let group = SCNNode()
+        group.position = point(m.lng, m.lat)
+        let h = m.height
+        // 主峰加两座侧峰，山脚种松
+        for (dx, dz, s, seed) in [(CGFloat(0), CGFloat(0), CGFloat(1), 1), (0.34, 0.12, 0.66, 4), (-0.3, 0.18, 0.55, 7)] {
+            let n = peak(0.36 * h * s, h * s, seed + i * 3)
+            n.position = SCNVector3(dx * h, -0.05, dz * h)
+            group.addChildNode(n)
+        }
+        for k in 0..<7 {
+            let a = CGFloat(k) * 0.9
+            add(group, SCNCone(topRadius: 0, bottomRadius: 0.07, height: 0.2), hex(0x3f7d4c), cos(a) * 0.45 * h, 0.1, abs(sin(a)) * 0.42 * h)
+        }
+        // 山顶红色凉亭
+        add(group, SCNBox(width: 0.09, height: 0.08, length: 0.09, chamferRadius: 0.01), hex(0xc0392b), 0, h - 0.03, 0)
+        add(group, SCNPyramid(width: 0.17, height: 0.08, length: 0.17), hex(0xf0b23c), 0, h + 0.01, 0)
+        root.addChildNode(group)
     }
     return root
 }

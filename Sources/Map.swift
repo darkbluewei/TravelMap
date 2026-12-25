@@ -6,7 +6,7 @@ let heights: [UInt8] = {
     guard let u = Bundle.main.url(forResource: "height", withExtension: "bin"),
           let d = try? Data(contentsOf: u), d.count >= HGW * HGH else { return Array(repeating: 0, count: HGW * HGH) }
     var a = Array(d.prefix(HGW * HGH)).map { Int($0) }
-    for _ in 0..<2 {
+    for _ in 0..<1 {
         let src = a
         for j in 1..<(HGH - 1) {
             for i in 1..<(HGW - 1) {
@@ -16,6 +16,16 @@ let heights: [UInt8] = {
             }
         }
     }
+    // 在高海拔处叠加山脊纹理
+    for j in 0..<HGH {
+        for i in 0..<HGW {
+            let k = j * HGW + i
+            let x = Double(i), y = Double(j)
+            let ridge = abs(sin(x * 0.55 + sin(y * 0.23) * 2.4)) * abs(cos(y * 0.47 + sin(x * 0.31) * 2))
+            let amount = max(0, Double(a[k]) - 20) * 0.5
+            a[k] = min(255, max(0, a[k] + Int((ridge - 0.4) * amount)))
+        }
+    }
     return a.map { UInt8($0) }
 }()
 
@@ -23,7 +33,7 @@ func point(_ lng: Double, _ lat: Double, lift: Double = 0) -> SCNVector3 {
     var h = 0.0
     let fx = (lng - 72) / 65 * Double(HGW - 1), fy = (54 - lat) / 38 * Double(HGH - 1)
     if fx >= 0, fy >= 0, fx <= Double(HGW - 1), fy <= Double(HGH - 1) {
-        h = Double(heights[Int(fy) * HGW + Int(fx)]) / 255 * 0.9
+        h = Double(heights[Int(fy) * HGW + Int(fx)]) / 255 * 2.6
     }
     return SCNVector3((lng - 105) * 0.85, h + lift, 35 - lat)
 }
@@ -64,7 +74,7 @@ func mapTexture(_ style: Int, _ q: Int) -> CGImage? {
             let lo = ramp[n - 1], hi = ramp[n]
             let t = min(1, max(0, (h - lo.0) / (hi.0 - lo.0)))
             let nw = Int(heights[max(0, j - 1) * HGW + max(0, i - 1)])
-            let shade = min(1.06, max(0.93, 1 + Double(Int(heights[k]) - nw) / 300))
+            let shade = min(1.14, max(0.76, 1 + Double(Int(heights[k]) - nw) / 95))
             for c in 0..<3 {
                 px[k * 4 + c] = UInt8(min(255, (lo.1[c] + (hi.1[c] - lo.1[c]) * t) * shade))
             }
@@ -103,7 +113,7 @@ func mapTexture(_ style: Int, _ q: Int) -> CGImage? {
 func terrainNode() -> SCNNode {
     var v: [SCNVector3] = [], nor: [SCNVector3] = [], uv: [CGPoint] = [], idx: [Int32] = []
     func h(_ i: Int, _ j: Int) -> Double {
-        Double(heights[min(HGH - 1, max(0, j)) * HGW + min(HGW - 1, max(0, i))]) / 255 * 0.9
+        Double(heights[min(HGH - 1, max(0, j)) * HGW + min(HGW - 1, max(0, i))]) / 255 * 2.6
     }
     for j in 0..<HGH {
         for i in 0..<HGW {

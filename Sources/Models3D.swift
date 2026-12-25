@@ -139,6 +139,10 @@ struct Figure {
         }
         if look.pet > 0 { tail = makePet(dog: look.pet == 1) }
         rides = ["car": makeCar(), "train": makeTrain(), "plane": makePlane()]
+        // 车厢多、机身长，单独再缩小
+        rides["car"]?.scale = SCNVector3(0.85, 0.85, 0.85)
+        rides["train"]?.scale = SCNVector3(0.6, 0.6, 0.6)
+        rides["plane"]?.scale = SCNVector3(0.75, 0.75, 0.75)
         for r in rides.values { r.isHidden = true; root.addChildNode(r) }
     }
 
@@ -238,9 +242,11 @@ struct Figure {
     func show(_ mode: String?, phase: Double, bank: CGFloat) {
         root.position.y = mode == "car" ? abs(CGFloat(sin(phase * 1.6))) * 0.03 : mode == "plane" ? CGFloat(sin(phase * 0.35)) * 0.05 : 0
         root.eulerAngles.z = mode == "plane" ? max(-0.5, min(0.5, -bank * 2)) : mode == "train" ? CGFloat(sin(phase)) * 0.012 : 0
-        let seat: [String: (CGFloat, CGFloat)] = ["car": (0.19, -0.1), "train": (0.36, -0.05), "plane": (0.24, -0.12)]
+        let seat: [String: (CGFloat, CGFloat)] = ["car": (0.16, -0.09), "train": (0.22, -0.03), "plane": (0.18, -0.09)]
         let at = mode.flatMap { seat[$0] } ?? (0, 0)
         person.position = SCNVector3(0, at.0, at.1)
+        let seated: CGFloat = mode == nil ? 1 : 0.75
+        person.scale = SCNVector3(seated, seated, seated)
         for (k, r) in rides { r.isHidden = k != mode }
         for w in wheels { w.eulerAngles.x = CGFloat(phase * 1.4) }
         tail?.eulerAngles.y = CGFloat(sin(phase * 1.3)) * 0.6

@@ -79,6 +79,32 @@ struct TransportBar: View {
     }
 }
 
+struct MapControls: View {
+    let s: Store
+    private func button(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+                Text(title).font(.system(size: 10, weight: .medium))
+            }
+            .frame(width: 46, height: 46).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+    var body: some View {
+        VStack(spacing: 4) {
+            button("location.north.circle.fill", "回正") { s.resetCamera() }
+            Divider().frame(width: 30)
+            button("plus", "放大") { s.zoom(0.75) }
+            button("minus", "缩小") { s.zoom(1.33) }
+            Divider().frame(width: 30)
+            button("view.3d", "俯视") { s.toggleTilt() }
+        }
+        .padding(6)
+        .glass(18)
+    }
+}
+
 struct HUDView: View {
     @ObservedObject var s: Store
     var body: some View {
@@ -391,6 +417,8 @@ struct ContentView: View {
                 Rectangle().strokeBorder(Color(red: 0.36, green: 0.27, blue: 0.18), lineWidth: 12).allowsHitTesting(false)
             }
             HUDView(s: s).allowsHitTesting(false)
+            MapControls(s: s).padding(.trailing, 18).padding(.top, 150)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             TransportBar(s: s, clock: s.clock).padding(.bottom, 16).padding(.horizontal, 20)
         }
     }
