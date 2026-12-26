@@ -19,9 +19,10 @@ func point(_ lng: Double, _ lat: Double, lift: Double = 0) -> SCNVector3 {
         let u = fx - Double(i), v = fy - Double(j)
         let a = Double(heights[j * HGW + i]), b = Double(heights[j * HGW + i + 1])
         let c = Double(heights[(j + 1) * HGW + i]), d = Double(heights[(j + 1) * HGW + i + 1])
-        let top: Double = a + (b - a) * u
-        let bottom: Double = c + (d - c) * u
-        h = (top + (bottom - top) * v) / 255 * relief
+        // 与地形网格的两个三角面完全一致
+        let t: Double = u + v <= 1 ? a + (b - a) * u + (c - a) * v
+            : d + (c - d) * (1 - u) + (b - d) * (1 - v)
+        h = t / 255 * relief
     }
     return SCNVector3((lng - 105) * 0.85, h + lift, 35 - lat)
 }
@@ -39,6 +40,30 @@ func seasonTexture(_ style: Int, _ q: Int) -> CGImage? {
           let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
     textureCache[name] = image
     return image
+}
+
+// 场景坐标 (x, z) 处的地面高度
+func groundY(_ x: CGFloat, _ z: CGFloat) -> CGFloat {
+    point(Double(x) / 0.85 + 105, 35 - Double(z)).y
+}
+
+// 脚下的接地阴影
+func contactShadow() -> SCNNode {
+    let img = NSImage(size: NSSize(width: 128, height: 128), flipped: false) { r in
+        NSGradient(starting: NSColor.black.withAlphaComponent(0.45), ending: NSColor.black.withAlphaComponent(0))?
+            .draw(in: NSBezierPath(ovalIn: r), relativeCenterPosition: .zero)
+        return true
+    }
+    let g = SCNPlane(width: 1, height: 1)
+    g.firstMaterial?.diffuse.contents = img
+    g.firstMaterial?.lightingModel = .constant
+    g.firstMaterial?.writesToDepthBuffer = false
+    let n = SCNNode(geometry: g)
+    n.eulerAngles.x = -.pi / 2
+    n.position.y = 0.015
+    n.renderingOrder = 12
+    n.castsShadow = false
+    return n
 }
 
 func terrainNode() -> SCNNode {

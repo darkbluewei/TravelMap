@@ -14,7 +14,7 @@ let baseLabels: [MapLabel] = {
     }
     for m in famousPeaks {
         let p = point(m.lng, m.lat)
-        list.insert(MapLabel(text: "▲ " + m.name, pos: SCNVector3(p.x, p.y + m.height + 0.2, p.z), kind: 2), at: 0)
+        list.insert(MapLabel(text: "▲ " + m.name, pos: SCNVector3(p.x, p.y + m.height * 0.7 + 0.05, p.z), kind: 2), at: 0)
     }
     let places: [(String, Double, Double)] = [("长江", 111.5, 30.9), ("黄河", 108.4, 40.9), ("珠江", 109.8, 23.9), ("峨眉山", 103.3, 30.0),
         ("长白山", 128.1, 42.6), ("珠峰", 86.9, 28.6), ("天山", 84, 44.3), ("昆仑山", 88, 36.9), ("秦岭", 108, 34.5), ("太行山", 113.6, 38.7)]
@@ -41,10 +41,20 @@ func drawLabels(_ labels: [MapLabel], camera: SCNNode, size: CGSize, scale: CGFl
         let font = NSFont.systemFont(ofSize: st.0 * scale, weight: st.1)
         let text = label.text as NSString
         let box = text.size(withAttributes: [.font: font])
-        let rect = CGRect(x: x - box.width / 2, y: y + (label.kind == 0 ? 34 * scale : -box.height / 2), width: box.width, height: box.height)
+        // 站名、城市名紧贴地面锚点下方；山名坐在山顶上
+        let pinned = label.kind == 0 || label.kind == 3
+        let dy: CGFloat = pinned ? -box.height - (label.kind == 0 ? 8 : 4) * scale
+            : label.text.hasPrefix("▲") ? 0 : -box.height / 2
+        let rect = CGRect(x: x - box.width / 2, y: y + dy, width: box.width, height: box.height)
         let area = rect.insetBy(dx: -5 * scale, dy: -3 * scale)
         if used.contains(where: { $0.intersects(area) }) { continue }
         used.append(area)
+        if pinned {
+            let r = (label.kind == 0 ? 4 : 2.5) * scale
+            let dot = NSBezierPath(ovalIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+            NSColor.white.setStroke(); dot.lineWidth = 2 * scale; dot.stroke()
+            hex(st.2).setFill(); dot.fill()
+        }
         if label.kind == 0 {
             NSColor.white.withAlphaComponent(0.93).setFill()
             NSBezierPath(roundedRect: area.insetBy(dx: -4, dy: -1), xRadius: area.height / 2, yRadius: area.height / 2).fill()

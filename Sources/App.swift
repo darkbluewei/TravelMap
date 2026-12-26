@@ -59,6 +59,9 @@ final class Store: ObservableObject {
     let camera = SCNNode()
     private let routes = SCNNode()
     private let avatar = SCNNode()
+    private let blob = contactShadow()
+    private var rideMode: String?
+    private var hopY: CGFloat = 0
     private var figure = Figure(Look())
     private var focus = SCNVector3(0, 0, 0)
     private var heading: CGFloat = 0
@@ -89,7 +92,7 @@ final class Store: ObservableObject {
     init() {
         scene.background.contents = NSColor(red: 0.87, green: 0.94, blue: 0.92, alpha: 1)
         scene.rootNode.addChildNode(terrain)
-        avatar.addChildNode(figure.root); avatar.isHidden = true
+        avatar.addChildNode(figure.root); avatar.addChildNode(blob); avatar.isHidden = true
         let sun = sunNode, amb = ambNode
         sun.light = SCNLight(); sun.light?.type = .directional
         amb.light = SCNLight(); amb.light?.type = .ambient
@@ -151,10 +154,10 @@ final class Store: ObservableObject {
                     let a = DB.cities[chain[i - 1]]!, b = DB.cities[chain[i]]!
                     let d = DB.km(chain[i - 1], chain[i])
                     km += d * (s.mode == "plane" ? 1 : 1.12)
-                    for q in (path.isEmpty ? 0 : 1)...48 {
-                        let t = Double(q) / 48
+                    for q in (path.isEmpty ? 0 : 1)...96 {
+                        let t = Double(q) / 96
                         var lng = a.lng + (b.lng - a.lng) * t, lat = a.lat + (b.lat - a.lat) * t
-                        var lift = 0.2
+                        var lift = s.mode == "plane" ? 0.2 : 0.07
                         if s.mode == "plane" {
                             lng += -(b.lat - a.lat) * 0.14 * sin(t * .pi)
                             lat += (b.lng - a.lng) * 0.14 * sin(t * .pi)
@@ -193,7 +196,7 @@ final class Store: ObservableObject {
         for s in stops {
             let c = DB.cities[s.city]!
             let mark = SCNNode(); mark.position = point(c.lng, c.lat)
-            let base = SCNCylinder(radius: 0.46, height: 0.05)
+            let base = SCNCylinder(radius: 0.46, height: 0.12)
             base.firstMaterial?.diffuse.contents = NSColor.white
             var away = CGPoint.zero
             for other in stops where other.city != s.city {
@@ -273,6 +276,7 @@ final class Store: ObservableObject {
                 avatar.position = p
                 avatar.eulerAngles.y = heading
                                 figure.show(leg.mode, phase: time * 9, bank: turn)
+                rideMode = leg.mode; hopY = 0
                 synth.mood = 1; synth.ride = leg.mode
                 synth.bpm = leg.mode == "car" ? 100 : leg.mode == "train" ? 112 : 124
                 effects.puff(p, zs * 0.55, leg.mode)
@@ -345,8 +349,9 @@ final class Store: ObservableObject {
         heading *= CGFloat(exp(-dt * 6))
         avatar.eulerAngles.y = heading
                 figure.show(nil, phase: 0, bank: 0)
+        rideMode = nil; hopY = 0
         let hop = time - arrivedAt
-        if hop < 0.7 { avatar.position.y += CGFloat(sin(hop / 0.7 * .pi)) * 0.5 * zs }
+        if hop < 0.7 { hopY = CGFloat(sin(hop / 0.7 * .pi)) * 0.5 * zs }
         aim(SCNVector3(p.x, p.y + 0.3 * zs, p.z), 4.6 * zs, 7 * zs, dt)
         // 到站后绕着人物缓慢环绕
         cineTarget = -0.4 + CGFloat(min(4, time - arrivedAt)) * 0.2
@@ -475,13 +480,46 @@ final class Store: ObservableObject {
         // 人物和交通工具同样按屏幕尺寸缩放，远近看起来一样大
         let a = max(0.01, -camera.convertPosition(avatar.position, from: nil).z) * 0.04
         avatar.scale = SCNVector3(a, a, a)
+        standOnGround(a)
         for (k, m) in marks.enumerated() {
             let depth = -camera.convertPosition(m.position, from: nil).z
             let age = time - arrivedAt
             let bounce: CGFloat = k == lastArrived && age < 0.6 ? CGFloat(1 + 0.3 * sin(age / 0.6 * .pi)) : 1
             let s = k <= lastArrived ? max(0.01, depth) * 0.056 * bounce : 0
             m.scale = SCNVector3(s, s, s)
+            // 建筑偏在城市旁边，按它脚下的地面高度落地
+            if s > 0, m.childNodes.count > 1 {
+                let plinth = m.childNodes[0], model = m.childNodes[1]
+                let dy = (groundY(m.position.x + plinth.position.x * s, m.position.z + plinth.position.z * s) - m.position.y) / s
+                plinth.position.y = dy - 0.04
+                model.position.y = dy + 0.03
+            }
         }
+    }
+    // 人和车贴地；火车、汽车随坡度俯仰；飞机保持航线高度
+    private func standOnGround(_ a: CGFloat) {
+        let yaw = heading
+        var pitch: CGFloat = 0
+        blob.isHidden = rideMode == "plane"
+        if rideMode != "plane" {
+            let x = avatar.position.x, z = avatar.position.z
+            var y = groundY(x, z)
+            if rideMode == "train" || rideMode == "car" {
+                let front = (rideMode == "train" ? 0.6 : 0.4) * a, back = (rideMode == "train" ? 2.5 : 0.4) * a
+                let hy = groundY(x + sin(yaw) * front, z + cos(yaw) * front)
+                let ty = groundY(x - sin(yaw) * back, z - cos(yaw) * back)
+                pitch = -atan2(hy - ty, front + back)
+                y = max(y, ty + (hy - ty) * back / (front + back))
+            }
+            avatar.position.y = y + hopY
+        }
+        avatar.simdOrientation = simd_quatf(angle: Float(yaw), axis: simd_float3(0, 1, 0))
+            * simd_quatf(angle: Float(pitch), axis: simd_float3(1, 0, 0))
+        let train = rideMode == "train", car = rideMode == "car"
+        let wide: CGFloat = train ? 0.75 : (car ? 0.85 : 0.5)
+        let long: CGFloat = train ? 3.6 : (car ? 1.3 : 0.5)
+        blob.scale = SCNVector3(wide, long, 1)
+        blob.position.z = train ? -0.95 : 0
     }
     func zoom(_ factor: CGFloat) { userZoom = min(4, max(0.2, userZoom * factor)); applyCamera() }
     func orbit(_ dx: CGFloat, _ dy: CGFloat) { userYaw += dx * 0.006; userPitch -= dy * 0.005; applyCamera() }

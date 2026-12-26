@@ -219,6 +219,7 @@ struct Figure {
         add(train, ballShape(0.19), body, 0, 0.26, 0.36, shine: 0.9).scale = SCNVector3(1, 0.82, 1.7)
         add(train, ballShape(0.11), glass, 0, 0.36, 0.5, shine: 1).scale = SCNVector3(1.1, 0.6, 1.3)
         for x: CGFloat in [-0.09, 0.09] { add(train, ballShape(0.028), rgb(255, 238, 170), x, 0.2, 0.645) }
+        train.position.y = -0.035  // 车轮底部对齐地面
         return train
     }
 
