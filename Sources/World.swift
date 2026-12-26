@@ -15,36 +15,16 @@ func rings(_ file: String) -> [Ring] {
 }
 let chinaRings = rings("china")
 
-// 海面（带浪花纹）+ 周边国家
+// 外围世界底图（与地形同一数据源）
 func worldNode() -> SCNNode {
-    let k = 20.0, w = 205, h = 87
-    let image = NSImage(size: NSSize(width: Double(w) * k, height: Double(h) * k), flipped: false) { r in
-        rgb(188, 220, 232).setFill(); r.fill()
-        NSColor.white.withAlphaComponent(0.3).setStroke()
-        for x in stride(from: 0.0, to: Double(r.width), by: 90) {
-            for y in stride(from: 0.0, to: Double(r.height), by: 70) {
-                let wave = NSBezierPath()
-                let c = NSPoint(x: x + (Int(y / 70) % 2 == 0 ? 0 : 45), y: y)
-                wave.appendArc(withCenter: c, radius: 10, startAngle: 30, endAngle: 150)
-                wave.lineWidth = 2; wave.stroke()
-            }
-        }
-        for ring in rings("world") {
-            let p = NSBezierPath()
-            for (i, q) in ring.pts.enumerated() {
-                let pt = NSPoint(x: (q.0 + 25) * k, y: (q.1 + 15) * k)
-                i == 0 ? p.move(to: pt) : p.line(to: pt)
-            }
-            p.close()
-            rgb(236, 234, 227).setFill(); p.fill()
-            rgb(198, 192, 180).setStroke(); p.lineWidth = 1.5; p.stroke()
-        }
-        return true
-    }
+    let w = 205, h = 87
     let plane = SCNPlane(width: CGFloat(Double(w) * 0.85), height: CGFloat(h))
-    plane.firstMaterial?.diffuse.contents = image
+    if let url = Bundle.main.url(forResource: "world", withExtension: "jpg") {
+        plane.firstMaterial?.diffuse.contents = NSImage(contentsOf: url)
+    }
     plane.firstMaterial?.diffuse.mipFilter = .linear
     plane.firstMaterial?.diffuse.maxAnisotropy = 16
+    plane.firstMaterial?.lightingModel = .constant
     let n = SCNNode(geometry: plane)
     n.eulerAngles.x = -.pi / 2
     n.position = SCNVector3((77.5 - 105) * 0.85, -0.03, 35 - 28.5)
@@ -158,7 +138,7 @@ func famousNode() -> SCNNode {
     for (i, m) in famousPeaks.enumerated() {
         let group = SCNNode()
         group.position = point(m.lng, m.lat)
-        let h = m.height
+        let h = m.height * 0.7
         // 主峰加两座侧峰，山脚种松
         for (dx, dz, s, seed) in [(CGFloat(0), CGFloat(0), CGFloat(1), 1), (0.34, 0.12, 0.66, 4), (-0.3, 0.18, 0.55, 7)] {
             let n = peak(0.36 * h * s, h * s, seed + i * 3)

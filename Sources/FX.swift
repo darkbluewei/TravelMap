@@ -236,8 +236,8 @@ func riverNode() -> SCNNode {
     bank.isDoubleSided = true
     for r in rings("rivers") {
         let line = meander(r.pts)
-        root.addChildNode(ribbon(line, 0.04, 0.17, 0.028, bank))
-        root.addChildNode(ribbon(line, 0.022, 0.11, 0.042, water))
+        root.addChildNode(ribbon(line, 0.04, 0.17, 0.06, bank))
+        root.addChildNode(ribbon(line, 0.022, 0.11, 0.08, water))
     }
     return root
 }

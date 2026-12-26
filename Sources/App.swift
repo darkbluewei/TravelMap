@@ -150,10 +150,10 @@ final class Store: ObservableObject {
                     let a = DB.cities[chain[i - 1]]!, b = DB.cities[chain[i]]!
                     let d = DB.km(chain[i - 1], chain[i])
                     km += d * (s.mode == "plane" ? 1 : 1.12)
-                    for q in (path.isEmpty ? 0 : 1)...30 {
-                        let t = Double(q) / 30
+                    for q in (path.isEmpty ? 0 : 1)...48 {
+                        let t = Double(q) / 48
                         var lng = a.lng + (b.lng - a.lng) * t, lat = a.lat + (b.lat - a.lat) * t
-                        var lift = 0.14
+                        var lift = 0.2
                         if s.mode == "plane" {
                             lng += -(b.lat - a.lat) * 0.14 * sin(t * .pi)
                             lat += (b.lng - a.lng) * 0.14 * sin(t * .pi)
