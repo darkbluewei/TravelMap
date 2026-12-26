@@ -316,7 +316,7 @@ struct LookForm: View {
             Section("图层") {
                 Toggle("地名文字", isOn: $s.showNames)
                 Toggle("树木", isOn: $s.showTrees)
-                Toggle("河流、山脉、云、船与飞鸟", isOn: $s.showScenery)
+                Toggle("河流、山脉、云和卡通角色", isOn: $s.showScenery)
                 Toggle("季节飘落（雪花、花瓣、落叶）", isOn: $s.showFalling)
             }
             Section("小人") {

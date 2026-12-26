@@ -3,7 +3,7 @@ import AppKit
 
 // 高程网格 0.1°（真实地形数据），中国区域整体抬高形成立体底座
 let HGW = 651, HGH = 381
-let relief = 3.2
+let relief = 2.56
 let heights: [UInt8] = {
     guard let u = Bundle.main.url(forResource: "height", withExtension: "bin"),
           let d = try? Data(contentsOf: u), d.count >= HGW * HGH else { return Array(repeating: 0, count: HGW * HGH) }

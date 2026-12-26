@@ -29,12 +29,13 @@ final class Store: ObservableObject {
     private let terrain = terrainNode()
     private let world = worldNode(), scenery = sceneryNode()
     private let ambience = ambienceNode()
+    private let toys = cartoonNode()
     private var cineYaw: CGFloat = 0, cineTarget: CGFloat = 0
     var labels = baseLabels
     var labelVersion = 0
     @Published var showNames = true { didSet { refreshLabels() } }
     @Published var showTrees = true { didSet { forest.root.isHidden = !showTrees } }
-    @Published var showScenery = true { didSet { scenery.isHidden = !showScenery; ambience.isHidden = !showScenery } }
+    @Published var showScenery = true { didSet { scenery.isHidden = !showScenery; ambience.isHidden = !showScenery; toys.isHidden = !showScenery } }
     private var current: Date?
     private var shownQuarter = -1
     @Published var showFalling = true { didSet { applySeason() } }
@@ -105,7 +106,7 @@ final class Store: ObservableObject {
         camera.camera?.fieldOfView = 48
         focus = SCNVector3(-1, 0, 0)
         applyCamera()
-        for n in [world, scenery, forest.root, effects.root, ambience] { scene.rootNode.addChildNode(n) }
+        for n in [world, scenery, forest.root, effects.root, ambience, toys] { scene.rootNode.addChildNode(n) }
         terrain.renderingOrder = 10
         terrain.castsShadow = false
         world.castsShadow = false
@@ -456,6 +457,11 @@ final class Store: ObservableObject {
     }
     // 城市建筑按到镜头的距离缩放，屏幕上大小不变
     private func updateMarks() {
+        // 卡通角色保持约 30~40 点大小
+        for toy in toys.childNodes {
+            let s = max(0.01, -camera.convertPosition(toy.position, from: nil).z) * 0.033
+            toy.scale = SCNVector3(s, s, s)
+        }
         // 航线固定线宽：半径随到镜头的距离缩放（彩色线约 5 点，白边约 8 点）
         for group in trails.joined() where group.childNodes.count == 2 {
             let line = group.childNodes[0], edge = group.childNodes[1]
