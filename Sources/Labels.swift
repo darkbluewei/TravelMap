@@ -59,7 +59,7 @@ func drawLabels(_ labels: [MapLabel], camera: SCNNode, size: CGSize, scale: CGFl
             NSColor.white.withAlphaComponent(0.93).setFill()
             NSBezierPath(roundedRect: area.insetBy(dx: -4, dy: -1), xRadius: area.height / 2, yRadius: area.height / 2).fill()
         } else {
-            text.draw(at: rect.origin, withAttributes: [.font: font, .strokeColor: NSColor.white.withAlphaComponent(0.8), .strokeWidth: 22])
+            text.draw(at: rect.origin, withAttributes: [.font: font, .strokeColor: NSColor.white.withAlphaComponent(0.8), .strokeWidth: 14])
         }
         text.draw(at: rect.origin, withAttributes: [.font: font, .foregroundColor: hex(st.2)])
     }

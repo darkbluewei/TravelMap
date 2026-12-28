@@ -30,12 +30,18 @@ final class Store: ObservableObject {
     private let world = worldNode(), scenery = sceneryNode()
     private let ambience = ambienceNode()
     private let toys = cartoonNode()
+    private let hot = hotspotNode()
+    private let wall = greatWallNode()
+    @Published var showHot = false { didSet { hot.isHidden = !showHot } }
+    private let heat = SCNNode()
+    private var heatKey = ""
+    @Published var showHeat = true { didSet { heat.isHidden = !showHeat } }
     private var cineYaw: CGFloat = 0, cineTarget: CGFloat = 0
     var labels = baseLabels
     var labelVersion = 0
     @Published var showNames = true { didSet { refreshLabels() } }
     @Published var showTrees = true { didSet { forest.root.isHidden = !showTrees } }
-    @Published var showScenery = true { didSet { scenery.isHidden = !showScenery; ambience.isHidden = !showScenery; toys.isHidden = !showScenery } }
+    @Published var showScenery = true { didSet { scenery.isHidden = !showScenery; ambience.isHidden = !showScenery; toys.isHidden = !showScenery; wall.isHidden = !showScenery } }
     private var current: Date?
     private var shownQuarter = -1
     @Published var showFalling = true { didSet { applySeason() } }
@@ -109,7 +115,7 @@ final class Store: ObservableObject {
         camera.camera?.fieldOfView = 48
         focus = SCNVector3(-1, 0, 0)
         applyCamera()
-        for n in [world, scenery, forest.root, effects.root, ambience, toys] { scene.rootNode.addChildNode(n) }
+        for n in [world, scenery, forest.root, effects.root, ambience, toys, hot, wall, heat] { scene.rootNode.addChildNode(n) }
         terrain.renderingOrder = 10
         terrain.castsShadow = false
         world.castsShadow = false
@@ -467,6 +473,15 @@ final class Store: ObservableObject {
             let s = max(0.01, -camera.convertPosition(toy.position, from: nil).z) * 0.033
             toy.scale = SCNVector3(s, s, s)
         }
+        updateHeat()
+        // 热点立牌固定屏幕大小；拉远时只留最热门的
+        for spot in hot.childNodes where spot.childNodes.count == 2 {
+            let depth = max(0.01, -camera.convertPosition(spot.position, from: nil).z)
+            let stand = spot.childNodes[1]
+            stand.isHidden = depth > 28 && spot.name != "3"
+            let s = depth * 0.055
+            stand.scale = SCNVector3(s, s, s)
+        }
         // 航线固定线宽：半径随到镜头的距离缩放（彩色线约 5 点，白边约 8 点）
         for group in trails.joined() where group.childNodes.count == 2 {
             let line = group.childNodes[0], edge = group.childNodes[1]
@@ -478,7 +493,7 @@ final class Store: ObservableObject {
             edge.position.y = line.position.y - core
         }
         // 人物和交通工具同样按屏幕尺寸缩放，远近看起来一样大
-        let a = max(0.01, -camera.convertPosition(avatar.position, from: nil).z) * 0.04
+        let a = max(0.01, -camera.convertPosition(avatar.position, from: nil).z) * 0.048
         avatar.scale = SCNVector3(a, a, a)
         standOnGround(a)
         for (k, m) in marks.enumerated() {
@@ -494,6 +509,25 @@ final class Store: ObservableObject {
                 plinth.position.y = dy - 0.04
                 model.position.y = dy + 0.03
             }
+        }
+    }
+    // 次数 = 已保存行程 + 本次已到达的站；同一城市同一天只算一次
+    private func updateHeat() {
+        hot.isHidden = !showHot
+        let current = rows.map { $0.c + $0.d }.joined()
+        var visits = Set<String>()
+        for trip in saved.values where trip.r.map({ $0.c + $0.d }).joined() != current {
+            for row in trip.r where DB.cities[row.c] != nil { visits.insert(row.c + "|" + row.d) }
+        }
+        for stop in stops.prefix(max(0, lastArrived + 1)) { visits.insert(stop.city + "|" + dayFormat.string(from: stop.date)) }
+        let key = visits.sorted().joined()
+        if key == heatKey { return }
+        heatKey = key
+        heat.childNodes.forEach { $0.removeFromParentNode() }
+        var counts: [String: Int] = [:]
+        for visit in visits { counts[String(visit.split(separator: "|")[0]), default: 0] += 1 }
+        for (name, count) in counts {
+            if let c = DB.cities[name] { heat.addChildNode(heatPatch(c.lng, c.lat, count)) }
         }
     }
     // 人和车贴地；火车、汽车随坡度俯仰；飞机保持航线高度

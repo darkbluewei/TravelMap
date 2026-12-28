@@ -132,10 +132,10 @@ struct HUDView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(s.route).font(.system(size: 15, weight: .semibold))
+            Text(s.route).font(.system(size: 12, weight: .semibold)).tracking(1.5).foregroundStyle(.secondary)
             if s.date != "—" {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(s.date).font(.system(size: 32, weight: .heavy, design: .rounded))
+                Text(s.date).font(.system(size: 40, weight: .semibold, design: .serif)).monospacedDigit()
                     .foregroundStyle(Theme.gradient).contentTransition(.numericText())
                 Text(s.day).font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
             }
@@ -145,7 +145,7 @@ struct HUDView: View {
             }
             }
         }
-        .padding(18).glass()
+        .padding(.horizontal, 22).padding(.vertical, 18).glass(22)
     }
 
     private func line(_ symbol: String, _ text: String) -> some View {
@@ -257,7 +257,8 @@ struct RowView: View {
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
-        .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+        .shadow(color: .black.opacity(0.06), radius: 12, y: 5)
     }
 }
 
@@ -316,6 +317,8 @@ struct LookForm: View {
             Section("图层") {
                 Toggle("地名文字", isOn: $s.showNames)
                 Toggle("树木", isOn: $s.showTrees)
+                Toggle("到访热力图（绿1次、黄2次、橙3次、红4次以上）", isOn: $s.showHeat)
+                Toggle("热门景点推荐", isOn: $s.showHot)
                 Toggle("河流、山脉、云和卡通角色", isOn: $s.showScenery)
                 Toggle("季节飘落（雪花、花瓣、落叶）", isOn: $s.showFalling)
             }
@@ -413,6 +416,10 @@ struct ContentView: View {
     private var detail: some View {
         ZStack(alignment: .bottom) {
             MapContainer(store: s)
+            // 暗角：把视线收向画面中心
+            RadialGradient(colors: [.clear, Color(red: 0.03, green: 0.07, blue: 0.13).opacity(0.42)],
+                           center: .center, startRadius: 280, endRadius: 900)
+                .allowsHitTesting(false)
             if s.mapStyle == 1 {
                 Rectangle().strokeBorder(Color(red: 0.36, green: 0.27, blue: 0.18), lineWidth: 12).allowsHitTesting(false)
             }

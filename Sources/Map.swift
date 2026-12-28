@@ -1,4 +1,5 @@
 import SceneKit
+import CoreImage
 import AppKit
 
 // 高程网格 0.1°（真实地形数据），中国区域整体抬高形成立体底座
@@ -37,7 +38,10 @@ func seasonTexture(_ style: Int, _ q: Int) -> CGImage? {
     let name = style == 0 ? "ground\(q)" : style == 1 ? "ink" : "toon"
     if let image = textureCache[name] { return image }
     guard let url = Bundle.main.url(forResource: name, withExtension: "jpg"),
-          let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+          let raw = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+    let input = CIImage(cgImage: raw)
+    let sharp = input.applyingFilter("CIUnsharpMask", parameters: [kCIInputRadiusKey: 2.0, kCIInputIntensityKey: 0.7])
+    let image = CIContext().createCGImage(sharp, from: input.extent) ?? raw
     textureCache[name] = image
     return image
 }
@@ -92,6 +96,7 @@ func terrainNode() -> SCNNode {
     g.firstMaterial?.diffuse.mipFilter = .linear
     g.firstMaterial?.diffuse.maxAnisotropy = 16
     g.firstMaterial?.isDoubleSided = true
+    g.firstMaterial?.shaderModifiers = [.fragment: terrainDetailShader]
     g.firstMaterial?.lightingModel = .constant
     return SCNNode(geometry: g)
 }
