@@ -37,6 +37,10 @@ func drawLabels(_ labels: [MapLabel], camera: SCNNode, size: CGSize, scale: CGFl
     let fov = camera.camera?.fieldOfView ?? 48
     let f = size.height / 2 / tan(fov * .pi / 360)
     var used: [CGRect] = []
+    // 城市标牌按 3:1 缩小：地图缩小 30%，字只缩小 10%（最小 70%）
+    let distance = camera.position.y / max(0.1, -camera.worldFront.y)
+    let mapScale = min(1, 20 / max(0.1, distance))
+    let cityScale = max(0.7, 1 - (1 - mapScale) / 3)
     let styles: [(CGFloat, NSFont.Weight, Int)] = [(20, .heavy, 0xffffff), (13, .semibold, 0x6e5f4b), (12, .medium, 0x2b6c8f), (12, .medium, 0x55585c), (17, .bold, 0x2f2620)]
     for label in labels {
         let p = camera.convertPosition(label.pos, from: nil)
@@ -45,7 +49,8 @@ func drawLabels(_ labels: [MapLabel], camera: SCNNode, size: CGSize, scale: CGFl
         let x = size.width / 2 + p.x / -p.z * f, y = size.height / 2 + p.y / -p.z * f
         if x < 0 || y < 0 || x > size.width || y > size.height { continue }
         let st = styles[label.kind]
-        let font = NSFont.systemFont(ofSize: st.0 * scale, weight: st.1)
+        let shrink: CGFloat = label.kind == 0 || label.kind == 4 ? cityScale : 1
+        let font = NSFont.systemFont(ofSize: st.0 * scale * shrink, weight: st.1)
         let text = label.text as NSString
         let box = text.size(withAttributes: [.font: font])
         // 站名、城市名紧贴地面锚点下方；山名坐在山顶上

@@ -762,7 +762,7 @@ final class Store: ObservableObject {
             }
         } else if CACurrentMediaTime() - lastProgress > 10 { cancelRecording("录制没有进展，已自动停止"); return }
         if !r.ready { return }
-        tick(1.0 / Double(Recorder.fps))
+        tick(rate / Double(Recorder.fps))  // 导出视频跟随所选速度
         if finished { tail += 1 }
         r.append(samples: synth.render(44100 / Recorder.fps), header: "\(route)\n\(date)  \(day)", info: info, stamp: stamp, labels: labels,
                  mark: watermark.isEmpty ? "地图旅行动画 3D" : watermark)
