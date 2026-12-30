@@ -112,7 +112,7 @@ func greatWallNode() -> SCNNode {
     let line: [(Double, Double)] = [(98.3, 39.8), (100.45, 38.93), (102.6, 37.93), (104.2, 37.5), (106.3, 38.3), (108.0, 37.9),
         (109.75, 38.3), (111.3, 39.4), (113.3, 40.1), (114.9, 40.8), (116.0, 40.36), (117.2, 40.65), (118.9, 40.2), (119.77, 39.98)]
     let root = SCNNode()
-    let stone = mat(rgb(196, 176, 142), shine: 0.05)
+    let stone = mat(rgb(226, 210, 180), shine: 0.05)
     var count = 0
     for i in 1..<line.count {
         let a = line[i - 1], b = line[i]
@@ -122,17 +122,17 @@ func greatWallNode() -> SCNNode {
             let p = point(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
             let n = point(a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u)
             let dx = n.x - p.x, dy = n.y - p.y, dz = n.z - p.z
-            let wall = SCNBox(width: 0.045, height: 0.08, length: sqrt(dx * dx + dy * dy + dz * dz) + 0.01, chamferRadius: 0)
+            let wall = SCNBox(width: 0.028, height: 0.05, length: sqrt(dx * dx + dy * dy + dz * dz) + 0.01, chamferRadius: 0)
             wall.materials = [stone]
             let w = SCNNode(geometry: wall)
             w.position = SCNVector3((p.x + n.x) / 2, (p.y + n.y) / 2 + 0.035, (p.z + n.z) / 2)
             w.look(at: SCNVector3(n.x, n.y + 0.035, n.z))
             root.addChildNode(w)
             if count % 7 == 0 {
-                let tower = SCNBox(width: 0.1, height: 0.17, length: 0.1, chamferRadius: 0.008)
+                let tower = SCNBox(width: 0.062, height: 0.11, length: 0.062, chamferRadius: 0.008)
                 tower.materials = [stone]
                 let k = SCNNode(geometry: tower)
-                k.position = SCNVector3(p.x, p.y + 0.08, p.z)
+                k.position = SCNVector3(p.x, p.y + 0.05, p.z)
                 root.addChildNode(k)
             }
             count += 1
@@ -164,7 +164,7 @@ func heatPatch(_ lng: Double, _ lat: Double, _ count: Int) -> SCNNode {
     let g = SCNGeometry(sources: [SCNGeometrySource(vertices: v), SCNGeometrySource(textureCoordinates: uv)],
                         elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
     let image = NSImage(size: NSSize(width: 256, height: 256), flipped: false) { r in
-        NSGradient(colorsAndLocations: (color.withAlphaComponent(0.9), 0), (color.withAlphaComponent(0.55), 0.45),
+        NSGradient(colorsAndLocations: (color.withAlphaComponent(0.6), 0), (color.withAlphaComponent(0.3), 0.45),
                    (color.withAlphaComponent(0), 1))?
             .draw(in: NSBezierPath(ovalIn: r), relativeCenterPosition: .zero)
         return true

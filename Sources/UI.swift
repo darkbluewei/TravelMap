@@ -17,10 +17,10 @@ final class MapSCNView: SCNView {
     override func magnify(with e: NSEvent) { store?.zoom(1 / max(0.2, 1 + e.magnification)) }
     override func mouseDown(with e: NSEvent) { if e.clickCount == 2 { store?.followCamera() } }
     override func mouseDragged(with e: NSEvent) {
-        if e.modifierFlags.contains(.option) { store?.orbit(-e.deltaX, -e.deltaY) }
-        else { store?.drag(-e.deltaX, -e.deltaY) }
+        if e.modifierFlags.contains(.option) { store?.orbit(e.deltaX, e.deltaY) }
+        else { store?.drag(e.deltaX, e.deltaY) }
     }
-    override func rightMouseDragged(with e: NSEvent) { store?.orbit(-e.deltaX, -e.deltaY) }
+    override func rightMouseDragged(with e: NSEvent) { store?.orbit(e.deltaX, e.deltaY) }
 }
 
 struct MapContainer: NSViewRepresentable {
@@ -157,6 +157,7 @@ struct HUDView: View {
 
     private func arrivalCard(_ a: Arrival) -> some View {
         VStack(alignment: .leading, spacing: 10) {
+            Capsule().fill(Theme.gradient).frame(width: 44, height: 5)
             Text("\(a.kind) · \(a.date)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Text(a.city).font(.system(size: 38, weight: .black, design: .serif))
             if !a.title.isEmpty {

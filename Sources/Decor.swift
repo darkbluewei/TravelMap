@@ -14,7 +14,7 @@ func peak(_ radius: CGFloat, _ height: CGFloat, _ seed: Int) -> SCNNode {
             let len = sqrt(height * height + radius * radius)
             nor.append(SCNVector3(cos(a) * height / len, radius / len, sin(a) * height / len))
             let edge = 0.62 + 0.08 * Float(sin(Double(a) * 5 + Double(seed)))
-            colors += Float(t) > edge ? [0.97, 0.98, 1] : Float(t) > 0.32 ? [0.60, 0.63, 0.62] : [0.45, 0.62, 0.42]
+            colors += Float(t) > edge ? [0.99, 0.96, 0.92] : Float(t) > 0.32 ? [0.72, 0.70, 0.66] : [0.62, 0.72, 0.52]
         }
     }
     for j in 0..<rows {

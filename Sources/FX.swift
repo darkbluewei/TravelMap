@@ -65,53 +65,74 @@ final class Effects {
         return s
     }
 
+    private func decal(_ side: CGFloat, _ draw: @escaping (NSRect) -> Void) -> SCNNode {
+        let g = SCNPlane(width: side, height: side)
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = NSImage(size: NSSize(width: 256, height: 256), flipped: false) { r in draw(r); return true }
+        m.writesToDepthBuffer = false
+        m.readsFromDepthBuffer = false
+        g.materials = [m]
+        let n = SCNNode(geometry: g)
+        n.castsShadow = false
+        n.renderingOrder = 15
+        return n
+    }
+
     func burst(_ p: SCNVector3, _ k: CGFloat) {
-        let colors = [0xe8203f, 0xff8a00, 0x0a7cff, 0x12a84b, 0x8a35e8]
-        // 地面扩散光圈
-        for i in 0..<4 {
-            let ring = SCNTorus(ringRadius: 0.5 * k, pipeRadius: 0.035 * k)
-            ring.materials = [glowMaterial(hex(0xff5a2a))]
-            let n = SCNNode(geometry: ring)
-            n.position = SCNVector3(p.x, p.y + 0.06, p.z)
-            n.scale = SCNVector3(0.2, 0.2, 0.2); n.opacity = 0; n.castsShadow = false
-            root.addChildNode(n)
-            n.runAction(.sequence([.wait(duration: Double(i) * 0.45), .fadeOpacity(to: 1, duration: 0.01),
-                .group([.scale(to: 3.2, duration: 1.4), .fadeOut(duration: 1.4)]), .removeFromParentNode()]))
-        }
-        // 冲天光柱
-        let column = SCNCylinder(radius: 0.22 * k, height: 3.6 * k)
-        column.materials = [glowMaterial(hex(0xffb020))]
-        let beam = SCNNode(geometry: column)
-        beam.position = SCNVector3(p.x, p.y + 1.8 * k, p.z); beam.opacity = 0; beam.castsShadow = false
-        root.addChildNode(beam)
-        beam.runAction(.sequence([.fadeOpacity(to: 0.45, duration: 0.25), .wait(duration: 0.5), .fadeOut(duration: 1.1), .removeFromParentNode()]))
-        // 三朵升空礼花（叠加发光）
+        // 三圈柔和水波，由内向外扩散
         for i in 0..<3 {
-            let s = oneShot(hex(colors[(i * 2) % 5]), 320, glowSprite, 0.14 * k)
-            s.particleVelocity = 1.9 * k
-            s.particleVelocityVariation = 0.5 * k
-            s.particleLifeSpan = 1.5
-            s.isAffectedByGravity = false
-            s.acceleration = SCNVector3(0, -1.1 * k, 0)
-            s.dampingFactor = 1.2
-            s.blendMode = .alpha
-            let at = SCNVector3(p.x + CGFloat(i - 1) * 1.3 * k, p.y + (2.0 + CGFloat(i % 2) * 0.6) * k, p.z - 0.6 * k)
-            root.runAction(.sequence([.wait(duration: Double(i) * 0.35), .run { [weak self] _ in self?.emit(s, at: at) }]))
+            let ring = decal(2 * k) { r in
+                let path = NSBezierPath(ovalIn: r.insetBy(dx: 14, dy: 14))
+                hex(0xff9a62).withAlphaComponent(0.25).setStroke(); path.lineWidth = 24; path.stroke()
+                NSColor.white.withAlphaComponent(0.95).setStroke(); path.lineWidth = 6; path.stroke()
+            }
+            ring.eulerAngles.x = -.pi / 2
+            ring.position = SCNVector3(p.x, p.y + 0.07, p.z)
+            ring.scale = SCNVector3(0.15, 0.15, 0.15); ring.opacity = 0
+            root.addChildNode(ring)
+            let grow = SCNAction.scale(to: 1.7, duration: 1.8)
+            grow.timingMode = .easeOut
+            ring.runAction(.sequence([.wait(duration: Double(i) * 0.4), .fadeOpacity(to: 0.9, duration: 0.1),
+                .group([grow, .fadeOut(duration: 1.8)]), .removeFromParentNode()]))
         }
-        // 飘落彩纸
-        for c in colors {
-            let s = oneShot(hex(c), 40, paperSprite, 0.11 * k)
+        // 定位针从空中落下，轻弹两下
+        let pin = decal(0.9 * k) { _ in
+            ("📍" as NSString).draw(at: NSPoint(x: 28, y: 14), withAttributes: [.font: NSFont.systemFont(ofSize: 200)])
+        }
+        pin.renderingOrder = 45
+        let holder = SCNNode()
+        holder.position = SCNVector3(p.x + 0.55 * k, p.y + 0.45 * k, p.z)
+        holder.constraints = [SCNBillboardConstraint()]
+        holder.addChildNode(pin)
+        root.addChildNode(holder)
+        pin.position.y = 2.2 * k; pin.opacity = 0
+        func hop(_ dy: CGFloat, _ t: Double, _ mode: SCNActionTimingMode) -> SCNAction {
+            let act = SCNAction.moveBy(x: 0, y: dy * k, z: 0, duration: t)
+            act.timingMode = mode
+            return act
+        }
+        pin.runAction(.sequence([.group([.fadeIn(duration: 0.15), hop(-2.2, 0.4, .easeIn)]),
+            hop(0.45, 0.18, .easeOut), hop(-0.45, 0.18, .easeIn), hop(0.14, 0.1, .easeOut), hop(-0.14, 0.1, .easeIn),
+            .wait(duration: 1.6), .fadeOut(duration: 0.5), .run { n in n.parent?.removeFromParentNode() }]))
+        // 金色微光缓缓上升，花瓣飘落
+        for (color, count, image, size, speed, fall) in [(0xffd36b, 46, glowSprite, 0.07, 0.8, 0.15),
+                                                         (0xffb7c5, 28, paperSprite, 0.06, 1.3, -1.1)] {
+            let s = oneShot(hex(color), CGFloat(count), image, CGFloat(size) * k)
             s.emittingDirection = SCNVector3(0, 1, 0)
-            s.spreadingAngle = 55
-            s.particleVelocity = 3.2 * k
-            s.particleVelocityVariation = 1.2 * k
-            s.particleLifeSpan = 2.4
-            s.acceleration = SCNVector3(0, -3.2 * k, 0)
-            s.dampingFactor = 0.8
+            s.spreadingAngle = 65
+            s.particleVelocity = CGFloat(speed) * k
+            s.particleVelocityVariation = CGFloat(speed) * 0.5 * k
+            s.particleLifeSpan = 2.2
+            s.acceleration = SCNVector3(0, CGFloat(fall) * k, 0)
+            s.dampingFactor = 0.9
             s.particleAngleVariation = 180
-            s.particleAngularVelocity = 260
-            s.particleAngularVelocityVariation = 200
-            emit(s, at: SCNVector3(p.x, p.y + 0.9 * k, p.z))
+            s.particleAngularVelocity = 90
+            let fade = CAKeyframeAnimation()
+            fade.values = [0, 1, 1, 0]
+            fade.keyTimes = [0, 0.15, 0.65, 1]
+            s.propertyControllers = [.opacity: SCNParticlePropertyController(animation: fade)]
+            emit(s, at: SCNVector3(p.x, p.y + 0.3 * k, p.z))
         }
     }
 
@@ -232,7 +253,7 @@ func riverNode() -> SCNNode {
     let bank = SCNMaterial()
     bank.lightingModel = .constant
     bank.diffuse.contents = hex(0xeaf3e6)
-    bank.transparency = 0.75
+    bank.transparency = 0.45
     bank.isDoubleSided = true
     for r in rings("rivers") {
         let line = meander(r.pts)
