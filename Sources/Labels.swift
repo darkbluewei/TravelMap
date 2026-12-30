@@ -18,6 +18,13 @@ let baseLabels: [MapLabel] = {
     }
     let places: [(String, Double, Double)] = [("长江", 111.5, 30.9), ("黄河", 108.4, 40.9), ("珠江", 109.8, 23.9), ("峨眉山", 103.3, 30.0),
         ("长白山", 128.1, 42.6), ("珠峰", 86.9, 28.6), ("天山", 84, 44.3), ("昆仑山", 88, 36.9), ("秦岭", 108, 34.5), ("太行山", 113.6, 38.7)]
+    for n in [("俄罗斯", 45.0, 57.0), ("白俄罗斯", 28.0, 54.6), ("吉尔吉斯斯坦", 75.5, 41.3)] {
+        list.append(MapLabel(text: n.0, pos: point(n.1, n.2), kind: 1))
+    }
+    let major = "北京 天津 上海 广州 深圳 成都 重庆 西安 武汉 杭州 南京 长沙 昆明 南宁 沈阳 哈尔滨 兰州 乌鲁木齐 拉萨 郑州 济南 贵阳 莫斯科 明斯克 比什凯克"
+    for (i, name) in major.split(separator: " ").map(String.init).enumerated() {
+        if let c = DB.cities[name] { list.insert(MapLabel(text: name, pos: point(c.lng, c.lat), kind: 4), at: i) }
+    }
     for p in places { list.append(MapLabel(text: p.0, pos: point(p.1, p.2), kind: 2)) }
     for name in DB.cities.keys.sorted() {
         let c = DB.cities[name]!
@@ -30,7 +37,7 @@ func drawLabels(_ labels: [MapLabel], camera: SCNNode, size: CGSize, scale: CGFl
     let fov = camera.camera?.fieldOfView ?? 48
     let f = size.height / 2 / tan(fov * .pi / 360)
     var used: [CGRect] = []
-    let styles: [(CGFloat, NSFont.Weight, Int)] = [(15, .bold, 0x1d1d1f), (13, .semibold, 0x6e5f4b), (12, .medium, 0x2b6c8f), (11, .regular, 0x55585c)]
+    let styles: [(CGFloat, NSFont.Weight, Int)] = [(20, .heavy, 0xffffff), (13, .semibold, 0x6e5f4b), (12, .medium, 0x2b6c8f), (12, .medium, 0x55585c), (17, .bold, 0x2f2620)]
     for label in labels {
         let p = camera.convertPosition(label.pos, from: nil)
         if p.z >= -0.1 { continue }
@@ -42,7 +49,7 @@ func drawLabels(_ labels: [MapLabel], camera: SCNNode, size: CGSize, scale: CGFl
         let text = label.text as NSString
         let box = text.size(withAttributes: [.font: font])
         // 站名、城市名紧贴地面锚点下方；山名坐在山顶上
-        let pinned = label.kind == 0 || label.kind == 3
+        let pinned = label.kind == 0 || label.kind == 3 || label.kind == 4
         let dy: CGFloat = pinned ? -box.height - (label.kind == 0 ? 8 : 4) * scale
             : label.text.hasPrefix("▲") ? 0 : -box.height / 2
         let rect = CGRect(x: x - box.width / 2, y: y + dy, width: box.width, height: box.height)
@@ -53,10 +60,10 @@ func drawLabels(_ labels: [MapLabel], camera: SCNNode, size: CGSize, scale: CGFl
             let r = (label.kind == 0 ? 4 : 2.5) * scale
             let dot = NSBezierPath(ovalIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
             NSColor.white.setStroke(); dot.lineWidth = 2 * scale; dot.stroke()
-            hex(st.2).setFill(); dot.fill()
+            (label.kind == 0 ? rgb(226, 104, 66) : hex(st.2)).setFill(); dot.fill()
         }
-        if label.kind == 0 {
-            NSColor.white.withAlphaComponent(0.93).setFill()
+        if label.kind == 0 || label.kind == 4 {
+            (label.kind == 0 ? rgb(226, 104, 66) : NSColor.white.withAlphaComponent(0.92)).setFill()
             NSBezierPath(roundedRect: area.insetBy(dx: -4, dy: -1), xRadius: area.height / 2, yRadius: area.height / 2).fill()
         } else {
             text.draw(at: rect.origin, withAttributes: [.font: font, .strokeColor: NSColor.white.withAlphaComponent(0.8), .strokeWidth: 14])

@@ -2,7 +2,7 @@ import Foundation
 
 let europe = Set("莫斯科,圣彼得堡,明斯克,喀山,下诺夫哥罗德,萨马拉,伏尔加格勒,罗斯托夫,索契,加里宁格勒,雅罗斯拉夫尔,阿尔汉格尔斯克,阿斯特拉罕,沃罗涅日".components(separatedBy: ","))
 let islands = ["东京": "jp", "大阪": "jp", "京都": "jp", "札幌": "jp", "福冈": "jp", "马尼拉": "ph", "雅加达": "jv"]
-let abroad = europe.union(islands.keys).union("首尔,釜山,平壤,乌兰巴托,河内,胡志明市,岘港,曼谷,清迈,金边,暹粒,万象,琅勃拉邦,仰光,新加坡,吉隆坡".components(separatedBy: ","))
+let abroad = europe.union(islands.keys).union("比什凯克,奥什,首尔,釜山,平壤,乌兰巴托,河内,胡志明市,岘港,曼谷,清迈,金边,暹粒,万象,琅勃拉邦,仰光,新加坡,吉隆坡".components(separatedBy: ","))
 func region(_ c: String) -> String { europe.contains(c) ? "eu" : (islands[c] ?? "as") }
 
 // 城市邻接图：自驾连最近 5 城，火车连最近 3 城（同网页版）

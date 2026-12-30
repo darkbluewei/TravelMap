@@ -69,13 +69,13 @@ struct Forest {
             let xs = ring.pts.map { $0.0 }, ys = ring.pts.map { $0.1 }
             let x0 = xs.min()!, x1 = xs.max()!, y0 = ys.min()!, y1 = ys.max()!
             let sparse = ["新疆", "西藏", "青海", "内蒙古", "甘肃", "宁夏"].contains(ring.name)
-            var count = min(30, Int((x1 - x0) * 0.85 * (y1 - y0) * 0.12 * (sparse ? 0.25 : 1)))
+            var count = min(14, Int((x1 - x0) * 0.85 * (y1 - y0) * 0.055 * (sparse ? 0.25 : 1)))
             var tries = count * 6
             while tries > 0 && count > 0 {
                 tries -= 1
                 let x = x0 + rnd() * (x1 - x0), y = y0 + rnd() * (y1 - y0)
                 if !inside(x, y, ring.pts) || cities.contains(where: { pow(($0.0 - x) * 0.85, 2) + pow($0.1 - y, 2) < 1 }) { continue }
-                let s = CGFloat(0.7 + rnd() * 0.7), p = point(x, y)
+                let s = CGFloat(0.55 + rnd() * 0.45), p = point(x, y)
                 let t = SCNNode(geometry: trunk)
                 t.scale = SCNVector3(s, s, s)
                 t.position = SCNVector3(p.x, p.y + 0.09 * s, p.z)
@@ -103,7 +103,7 @@ struct Forest {
     // q: 0 冬 1 春 2 夏 3 秋（颜色与网页版一致）
     func season(_ q: Int) {
         let palette = [[0xeef3f4, 0xdbe6e8, 0xf8fafb, 0xb5cdc0, 0xe4ecee], [0x9fd08c, 0xb5dc9a, 0xf2c6d0, 0xf8dde4, 0xa8d498],
-                       [0x86bd7c, 0x97c98a, 0xa9d197, 0x7db57a, 0x9ccc8c], [0xe0ac6e, 0xd79064, 0xeac77c, 0xc99472, 0xb3c78f]][q]
+                       [0x86bd7c, 0x97c98a, 0xa9d197, 0x7db57a, 0x9ccc8c], [0xe8c9a0, 0xe2b496, 0xefdcae, 0xd9bba2, 0xc5d5ab]][q]
         for (i, m) in crowns.enumerated() { m.diffuse.contents = hex(palette[i % 5]) }
     }
 }

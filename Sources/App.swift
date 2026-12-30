@@ -22,6 +22,11 @@ final class Store: ObservableObject {
     @Published var showCost = false
     @Published var budget = false
     @Published var view = 0
+    @Published var cinematic = true
+    // 沿最短方向缓缓转向目标方位角
+    private func swing(to angle: CGFloat, _ rate: CGFloat = 0.45) -> CGFloat {
+        cineYaw + atan2(sin(angle - cineYaw), cos(angle - cineYaw)) * rate
+    }
     @Published var mapStyle = 0 { didSet { applySeason() } }
     @Published var season = 0 { didSet { applySeason() } }
     @Published var look = Look() { didSet { dress() } }
@@ -98,7 +103,7 @@ final class Store: ObservableObject {
     init() {
         scene.background.contents = NSColor(red: 0.87, green: 0.94, blue: 0.92, alpha: 1)
         scene.rootNode.addChildNode(terrain)
-        avatar.addChildNode(figure.root); avatar.addChildNode(blob); avatar.isHidden = true
+        avatar.addChildNode(figure.root); avatar.addChildNode(blob); avatar.addChildNode(heroBeacon()); avatar.isHidden = true
         let sun = sunNode, amb = ambNode
         sun.light = SCNLight(); sun.light?.type = .directional
         amb.light = SCNLight(); amb.light?.type = .ambient
@@ -290,15 +295,23 @@ final class Store: ObservableObject {
                 let len = leg.cum.last!
                 let tt = min(1, max(0, (len - 8) / 22))
                 let zw = CGFloat(pow(sin(Double.pi * w), 0.7)) * tt
-                let near = (5 + 7 * tt) * zs
-                let height = near + (min(45, len * 1.1 + 14) * zs - near) * zw
+                // 电影运镜：高度随里程连续变化，短途贴近，长途看全局
+                let near: CGFloat = cinematic ? max(1.7, min(8, len * 0.8 + 0.9)) : (5 + 7 * tt) * zs
+                let peak: CGFloat = cinematic ? max(near, min(45, len * 1.15 + 1.2)) : min(45, len * 1.1 + 14) * zs
+                let arc: CGFloat = cinematic ? CGFloat(pow(sin(Double.pi * w), 0.7)) * min(1, len / 6) : zw
+                let height: CGFloat = near + (peak - near) * (cinematic ? CGFloat(pow(sin(Double.pi * w), 0.7)) : zw)
                 let end = leg.path.last!, start = leg.path[0]
                 let dx = end.x - p.x, dz = end.z - p.z, dq = sqrt(dx * dx + dz * dz) + 0.01
-                let lead = 2.5 * zs * min(1, dq / 3), blend = zw * 0.7
+                let lead = 2.5 * zs * min(1, dq / 3), blend = arc * 0.7
                 let fx = p.x + dx / dq * lead, fz = p.z + dz / dq * lead
                 let target = SCNVector3(fx + ((start.x + end.x) / 2 - fx) * blend, p.y * (1 - blend),
                                         fz + ((start.z + end.z) / 2 - fz) * blend)
                 cineTarget = (end.x >= start.x ? -1 : 1) * CGFloat(sin(Double.pi * w)) * 0.45
+                if cinematic {
+                    // 每段换一个机位：背后、右侧、环绕、左侧、斜前方
+                    let shots: [CGFloat] = [.pi, .pi / 2, .pi * (0.5 + CGFloat(w)), -.pi / 2, 0.7]
+                    cineTarget = swing(to: heading + shots[n % shots.count], 0.4)
+                }
                 aim(target, height * 0.78, height * 0.66, dt)
                 let from = stops[leg.from], to = stops[leg.to]
                 route = "\(modeIcon[leg.mode] ?? "") \(from.city) → \(to.city)"
@@ -316,7 +329,7 @@ final class Store: ObservableObject {
         let last = stops.count - 1
         if t < 3.4 * stops[last].stay { arrive(last, legs[last - 1].path.last!, zoomFactor(legs[last - 1]), dt); return }
         synth.mood = 3; synth.ride = nil
-        cineTarget = CGFloat(sin(time * 0.25)) * 0.12
+        cineTarget = swing(to: CGFloat(sin(time * 0.25)) * 0.12)
         let c = stops.map { DB.cities[$0.city]! }
         let lng = c.map { $0.lng }, lat = c.map { $0.lat }
         let span = max((lng.max()! - lng.min()!) * 0.85, (lat.max()! - lat.min()!) * 1.4) + 6
@@ -360,7 +373,7 @@ final class Store: ObservableObject {
         if hop < 0.7 { hopY = CGFloat(sin(hop / 0.7 * .pi)) * 0.5 * zs }
         aim(SCNVector3(p.x, p.y + 0.3 * zs, p.z), 4.6 * zs, 7 * zs, dt)
         // 到站后绕着人物缓慢环绕
-        cineTarget = -0.4 + CGFloat(min(4, time - arrivedAt)) * 0.2
+        cineTarget = cinematic ? cineYaw + 0.14 : swing(to: -0.4 + CGFloat(min(4, time - arrivedAt)) * 0.2)
         route = "到达 \(s.city)"
         show(s.date)
         var lines: [String] = []
@@ -559,13 +572,17 @@ final class Store: ObservableObject {
     func orbit(_ dx: CGFloat, _ dy: CGFloat) { userYaw += dx * 0.006; userPitch -= dy * 0.005; applyCamera() }
     func drag(_ dx: CGFloat, _ dy: CGFloat) {
         let k = sqrt(camH * camH + camB * camB) * userZoom * 0.0015
-        pan.x += (-dx * cos(userYaw) - dy * sin(userYaw)) * k
-        pan.y += (dx * sin(userYaw) - dy * cos(userYaw)) * k
+        let yaw = userYaw + cineYaw
+        pan.x += (-dx * cos(yaw) - dy * sin(yaw)) * k
+        pan.y += (dx * sin(yaw) - dy * cos(yaw)) * k
         applyCamera()
     }
     func resetCamera() {
         cineYaw = 0; cineTarget = 0; userZoom = 1; userYaw = 0; userPitch = 0; pan = .zero
-        if !playing { focus = SCNVector3(-1, 0, 0); camH = 32; camB = 27 }
+        playing = false
+        view = 0
+        focus = SCNVector3(-1, 0, 0); camH = 32; camB = 27
+        ambience.childNode(withName: "clouds", recursively: false)?.opacity = 1
         applyCamera()
     }
     // 俯视地图 / 立体地形 切换

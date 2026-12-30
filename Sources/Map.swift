@@ -4,7 +4,7 @@ import AppKit
 
 // 高程网格 0.1°（真实地形数据），中国区域整体抬高形成立体底座
 let HGW = 651, HGH = 381
-let relief = 2.56
+let relief = 1.6
 let heights: [UInt8] = {
     guard let u = Bundle.main.url(forResource: "height", withExtension: "bin"),
           let d = try? Data(contentsOf: u), d.count >= HGW * HGH else { return Array(repeating: 0, count: HGW * HGH) }
@@ -40,8 +40,9 @@ func seasonTexture(_ style: Int, _ q: Int) -> CGImage? {
     guard let url = Bundle.main.url(forResource: name, withExtension: "jpg"),
           let raw = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
     let input = CIImage(cgImage: raw)
-    let sharp = input.applyingFilter("CIUnsharpMask", parameters: [kCIInputRadiusKey: 2.0, kCIInputIntensityKey: 0.7])
-    let image = CIContext().createCGImage(sharp, from: input.extent) ?? raw
+    let soft = input.clampedToExtent().applyingGaussianBlur(sigma: 3.2).cropped(to: input.extent)
+        .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.92, kCIInputContrastKey: 0.8, kCIInputBrightnessKey: 0.045])
+    let image = CIContext().createCGImage(soft, from: input.extent) ?? raw
     textureCache[name] = image
     return image
 }

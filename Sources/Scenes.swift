@@ -41,7 +41,11 @@ if (s.b > s.r + 0.05 && s.b > s.g - 0.03) {
     float edge = min(min(fract(q.x), fract(q.y)), 0.2) * 5.0;
     k += ((tm_hash(floor(q)) - 0.5) * 0.22 - (1.0 - edge) * 0.12) * mid;
 }
-_output.color.rgb = c * k;
+float3 o = c * mix(1.0, k, 0.4);
+o = mix(o, float3(dot(o, float3(0.333))), 0.08);
+float2 uv = _surface.diffuseTexcoord;
+float3 tint = mix(float3(0.93, 0.99, 1.04), float3(1.05, 0.99, 0.94), clamp(uv.x * 0.4 + uv.y * 0.6, 0.0, 1.0));
+_output.color.rgb = o * tint * 0.88 + float3(0.07, 0.066, 0.06);
 """
 
 private func picture(_ w: CGFloat, _ h: CGFloat, _ draw: @escaping () -> Void) -> NSImage {
@@ -174,4 +178,39 @@ func heatPatch(_ lng: Double, _ lat: Double, _ count: Int) -> SCNNode {
     node.castsShadow = false
     node.renderingOrder = 14
     return node
+}
+
+// 人物醒目标记：脚下发光圈 + 头顶指针，永远不被地形挡住
+func heroBeacon() -> SCNNode {
+    let yellow = NSColor(red: 1.0, green: 0.86, blue: 0.1, alpha: 1)
+    let ring = flat(picture(256, 256) {
+        let p = NSBezierPath(ovalIn: NSRect(x: 20, y: 20, width: 216, height: 216))
+        NSColor(white: 0.08, alpha: 0.8).setStroke(); p.lineWidth = 34; p.stroke()
+        yellow.setStroke(); p.lineWidth = 20; p.stroke()
+    }, 1.0, 1.0)
+    ring.name = "ring"
+    ring.eulerAngles.x = -.pi / 2
+    ring.position.y = 0.05
+    ring.renderingOrder = 40
+    ring.geometry?.firstMaterial?.readsFromDepthBuffer = false
+    ring.opacity = 0.9
+    ring.runAction(.repeatForever(.sequence([.scale(to: 1.25, duration: 0.7), .scale(to: 1, duration: 0.7)])))
+    let pin = flat(picture(128, 128) {
+        let p = NSBezierPath()
+        p.move(to: NSPoint(x: 64, y: 12)); p.line(to: NSPoint(x: 18, y: 108)); p.line(to: NSPoint(x: 110, y: 108)); p.close()
+        p.lineJoinStyle = .round
+        NSColor.white.setStroke(); p.lineWidth = 16; p.stroke()
+        NSColor.systemRed.setFill(); p.fill()
+    }, 0.34, 0.34)
+    pin.geometry?.firstMaterial?.readsFromDepthBuffer = false
+    pin.renderingOrder = 41
+    let top = SCNNode()
+    top.position.y = 1.35
+    top.constraints = [SCNBillboardConstraint()]
+    top.addChildNode(pin)
+    pin.runAction(.repeatForever(.sequence([.moveBy(x: 0, y: 0.12, z: 0, duration: 0.5), .moveBy(x: 0, y: -0.12, z: 0, duration: 0.5)])))
+    let root = SCNNode()
+    root.addChildNode(ring)
+    root.addChildNode(top)
+    return root
 }

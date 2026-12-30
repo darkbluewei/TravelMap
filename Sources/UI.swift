@@ -17,10 +17,10 @@ final class MapSCNView: SCNView {
     override func magnify(with e: NSEvent) { store?.zoom(1 / max(0.2, 1 + e.magnification)) }
     override func mouseDown(with e: NSEvent) { if e.clickCount == 2 { store?.resetCamera() } }
     override func mouseDragged(with e: NSEvent) {
-        if e.modifierFlags.contains(.option) { store?.orbit(e.deltaX, e.deltaY) }
-        else { store?.drag(e.deltaX, e.deltaY) }
+        if e.modifierFlags.contains(.option) { store?.orbit(-e.deltaX, -e.deltaY) }
+        else { store?.drag(-e.deltaX, -e.deltaY) }
     }
-    override func rightMouseDragged(with e: NSEvent) { store?.orbit(e.deltaX, e.deltaY) }
+    override func rightMouseDragged(with e: NSEvent) { store?.orbit(-e.deltaX, -e.deltaY) }
 }
 
 struct MapContainer: NSViewRepresentable {
@@ -312,6 +312,7 @@ struct LookForm: View {
                     Text("自动").tag(0); Text("春").tag(4); Text("夏").tag(7); Text("秋").tag(10); Text("冬").tag(1)
                 }
                 Slider(value: $s.hour, in: 0...24) { Text("时间") }
+                Toggle("电影运镜（随路程推拉、换机位）", isOn: $s.cinematic)
                 Picker("视角", selection: $s.view) { Text("默认").tag(0); Text("低角度").tag(1); Text("俯瞰").tag(2); Text("侧面").tag(3) }
             }
             Section("图层") {
@@ -417,7 +418,7 @@ struct ContentView: View {
         ZStack(alignment: .bottom) {
             MapContainer(store: s)
             // 暗角：把视线收向画面中心
-            RadialGradient(colors: [.clear, Color(red: 0.03, green: 0.07, blue: 0.13).opacity(0.42)],
+            RadialGradient(colors: [.clear, Color(red: 0.03, green: 0.07, blue: 0.13).opacity(0.16)],
                            center: .center, startRadius: 280, endRadius: 900)
                 .allowsHitTesting(false)
             if s.mapStyle == 1 {

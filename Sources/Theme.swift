@@ -11,13 +11,13 @@ enum Theme {
 extension View {
     func glass(_ radius: CGFloat = 20) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return background(shape.fill(Color(red: 0.07, green: 0.10, blue: 0.15).opacity(0.62)))
+        return background(shape.fill(Color(red: 1.0, green: 0.98, blue: 0.95).opacity(0.72)))
             .background(.ultraThinMaterial, in: shape)
-            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.32), .white.opacity(0.04)],
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.95), .white.opacity(0.35)],
                                                        startPoint: .top, endPoint: .bottom), lineWidth: 1))
             .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-            .shadow(color: .black.opacity(0.28), radius: 28, y: 14)
-            .environment(\.colorScheme, .dark)
+            .shadow(color: .black.opacity(0.14), radius: 24, y: 10)
+            .environment(\.colorScheme, .light)
     }
 }
 
