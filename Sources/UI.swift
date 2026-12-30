@@ -315,7 +315,6 @@ struct LookForm: View {
                 }
                 Slider(value: $s.hour, in: 0...24) { Text("时间") }
                 Toggle("电影运镜（随路程推拉）", isOn: $s.cinematic)
-                Toggle("停留时间快进", isOn: $s.fastStay)
                 MusicControl()
                 Picker("视角", selection: $s.view) { Text("默认").tag(0); Text("低角度").tag(1); Text("俯瞰").tag(2); Text("侧面").tag(3) }
             }
@@ -351,7 +350,7 @@ struct WorksForm: View {
             Section("视频") {
                 Picker("画幅", selection: $s.aspect) { Text("默认").tag(0); Text("9:16").tag(1); Text("16:9").tag(2); Text("1:1").tag(3) }
                 TextField("水印", text: $s.watermark)
-                Button(s.recording ? "录制中…" : "录制视频") { s.record() }.disabled(s.recording)
+                Button(s.recording ? "停止录制" : "录制视频") { s.record() }
             }
             Section("图片") {
                 Button("添加照片") { s.addPhoto() }

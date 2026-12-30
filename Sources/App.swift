@@ -61,12 +61,8 @@ final class Store: ObservableObject {
     let synth = Synth()
     private let player = Player()
     func shutdown() { timer?.invalidate(); playing = false; player.stop() }
-    @Published var fastStay = false
-    // 路上固定算一天，其余天数都是停留
-    private func stayDays(_ k: Int) -> Int {
-        k + 1 < stops.count ? max(0, Int(stops[k + 1].date.timeIntervalSince(stops[k].date) / 86400) - 1) : 0
-    }
-    private func dwellTime(_ k: Int) -> Double { (k == 0 ? 3.6 : 3.2) * stops[k].stay + Double(min(10, stayDays(k))) * 0.4 }
+    // 不管停留几天，都按一天的时长播放
+    private func dwellTime(_ k: Int) -> Double { (k == 0 ? 3.6 : 3.2) * stops[k].stay }
     private var recorder: Recorder?
     private var lastArrived = -1
     private var finished = false
@@ -152,7 +148,7 @@ final class Store: ObservableObject {
 
     func play() {
         holdView = false;
-        if recording { return }
+        if recording { cancelRecording() }
         let r = parseStops(rows)
         if let e = r.error { message = e; return }
         for k in 1..<r.stops.count where region(r.stops[k].city) != region(r.stops[k - 1].city) && r.stops[k].mode != "plane" {
@@ -279,10 +275,7 @@ final class Store: ObservableObject {
         for (n, leg) in legs.enumerated() {
             let dwell = dwellTime(leg.from)
             if t < dwell {
-                if fastStay { time += dt * 3 }
                 arrive(leg.from, leg.path[0], zoomFactor(leg), dt)
-                let passed = Int(Double(stayDays(leg.from) + 1) * t / dwell)
-                show(stops[leg.from].date.addingTimeInterval(Double(min(stayDays(leg.from), passed)) * 86400))
                 return
             }
             t -= dwell
@@ -520,7 +513,7 @@ final class Store: ObservableObject {
             let line = group.childNodes[0], edge = group.childNodes[1]
             guard let a = line.geometry as? SCNCylinder, let b = edge.geometry as? SCNCylinder else { continue }
             let depth = max(0.01, -camera.convertPosition(line.position, from: nil).z)
-            let core = depth * 0.0027, rim = depth * 0.0045
+            let core = depth * 0.0017, rim = depth * 0.0027
             line.scale = SCNVector3(core / a.radius, 1, core / a.radius)
             edge.scale = SCNVector3(rim / b.radius, 1, rim / b.radius)
             edge.position.y = line.position.y - core
@@ -734,8 +727,14 @@ final class Store: ObservableObject {
         previewName = kind.rawValue; preview = image
     }
 
+    private var lastProgress = 0.0, lastFrame = 0
+    func cancelRecording(_ reason: String = "已停止录制") {
+        timer?.invalidate(); recorder?.cancel(); recorder = nil
+        recording = false; playing = false; message = reason
+    }
+
     func record() {
-        if recording { return }
+        if recording { cancelRecording(); return }
         if let e = parseStops(rows).error { message = e; return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = (title.isEmpty ? "旅行动画" : title) + ".mp4"
@@ -748,12 +747,20 @@ final class Store: ObservableObject {
         do { recorder = try Recorder(url: url, size: sizes[aspect], scene: scene, camera: camera) }
         catch { message = "无法录制：\(error.localizedDescription)"; return }
         recording = true; tail = 0; message = "正在录制，请稍候…"
+        lastProgress = CACurrentMediaTime(); lastFrame = 0
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { [weak self] _ in self?.recordFrame() }
     }
 
     private func recordFrame() {
         guard let r = recorder else { return }
-        if r.failed { timer?.invalidate(); recording = false; message = "录制失败"; return }
+        if r.failed { cancelRecording("录制失败"); return }
+        if r.frames != lastFrame {
+            lastFrame = r.frames; lastProgress = CACurrentMediaTime()
+            if r.frames % 15 == 0 {
+                clock.t = min(time, clock.duration)
+                message = "正在录制… \(Int(100 * min(1, time / max(1, clock.duration))))%（再点录制按钮可停止）"
+            }
+        } else if CACurrentMediaTime() - lastProgress > 10 { cancelRecording("录制没有进展，已自动停止"); return }
         if !r.ready { return }
         tick(1.0 / Double(Recorder.fps))
         if finished { tail += 1 }

@@ -28,6 +28,8 @@ final class Recorder {
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
             kCVPixelBufferWidthKey as String: Int(size.width),
             kCVPixelBufferHeightKey as String: Int(size.height)])
+        video.expectsMediaDataInRealTime = true
+        audio.expectsMediaDataInRealTime = true
         writer.add(video); writer.add(audio)
         renderer.scene = scene
         renderer.pointOfView = camera
@@ -40,7 +42,18 @@ final class Recorder {
         writer.startSession(atSourceTime: .zero)
     }
 
-    var ready: Bool { video.isReadyForMoreMediaData && audio.isReadyForMoreMediaData }
+    private var queue: [[Float]] = []
+    private var written = 0  // 已写入的音频采样数
+    // 只看视频通道；音频积压超过 2 秒时才停下等它
+    var ready: Bool {
+        flushAudio()
+        return video.isReadyForMoreMediaData && queue.count < Self.fps * 2
+    }
+    func flushAudio() {
+        while !queue.isEmpty && audio.isReadyForMoreMediaData { appendAudio(queue.removeFirst()) }
+    }
+    var frames: Int { frame }
+    func cancel() { writer.cancelWriting() }
     var failed: Bool { writer.status == .failed }
 
     func append(samples: [Float], header: String, info: String, stamp: String, labels: [MapLabel], mark: String) {
@@ -76,7 +89,8 @@ final class Recorder {
         }
         CVPixelBufferUnlockBaseAddress(pb, [])
         adaptor.append(pb, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(Self.fps)))
-        appendAudio(samples)
+        queue.append(samples)
+        flushAudio()
         frame += 1
     }
 
@@ -102,12 +116,13 @@ final class Recorder {
         }
         var sample: CMSampleBuffer?
         CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: b, formatDescription: f,
-            sampleCount: s.count, presentationTimeStamp: CMTime(value: CMTimeValue(frame * s.count), timescale: 44100),
+            sampleCount: s.count, presentationTimeStamp: CMTime(value: CMTimeValue(written), timescale: 44100),
             packetDescriptions: nil, sampleBufferOut: &sample)
-        if let x = sample { audio.append(x) }
+        if let x = sample { audio.append(x); written += s.count }
     }
 
     func finish(_ done: @escaping (Bool) -> Void) {
+        flushAudio()
         video.markAsFinished(); audio.markAsFinished()
         writer.finishWriting { [writer] in DispatchQueue.main.async { done(writer.status == .completed) } }
     }
