@@ -144,6 +144,7 @@ final class Store: ObservableObject {
     }
 
     func play() {
+        holdView = false;
         if recording { return }
         let r = parseStops(rows)
         if let e = r.error { message = e; return }
@@ -254,7 +255,7 @@ final class Store: ObservableObject {
         stationTimes = times
         arrival = nil; summary = nil
         clock.duration = total9; clock.t = 0
-        resetCamera()
+        followCamera()
         player.start(synth)
         startTimer()
     }
@@ -309,8 +310,8 @@ final class Store: ObservableObject {
                 cineTarget = (end.x >= start.x ? -1 : 1) * CGFloat(sin(Double.pi * w)) * 0.45
                 if cinematic {
                     // 每段换一个机位：背后、右侧、环绕、左侧、斜前方
-                    let shots: [CGFloat] = [.pi, .pi / 2, .pi * (0.5 + CGFloat(w)), -.pi / 2, 0.7]
-                    cineTarget = swing(to: heading + shots[n % shots.count], 0.4)
+                    let shots: [CGFloat] = [0, 0.22, -0.22, 0.14, -0.14]
+                    cineTarget = swing(to: shots[n % shots.count] * CGFloat(sin(Double.pi * w)), 0.3)
                 }
                 aim(target, height * 0.78, height * 0.66, dt)
                 let from = stops[leg.from], to = stops[leg.to]
@@ -373,7 +374,7 @@ final class Store: ObservableObject {
         if hop < 0.7 { hopY = CGFloat(sin(hop / 0.7 * .pi)) * 0.5 * zs }
         aim(SCNVector3(p.x, p.y + 0.3 * zs, p.z), 4.6 * zs, 7 * zs, dt)
         // 到站后绕着人物缓慢环绕
-        cineTarget = cinematic ? cineYaw + 0.14 : swing(to: -0.4 + CGFloat(min(4, time - arrivedAt)) * 0.2)
+        cineTarget = cinematic ? swing(to: CGFloat(sin((time - arrivedAt) * 0.4)) * 0.14, 0.3) : swing(to: -0.4 + CGFloat(min(4, time - arrivedAt)) * 0.2)
         route = "到达 \(s.city)"
         show(s.date)
         var lines: [String] = []
@@ -398,6 +399,7 @@ final class Store: ObservableObject {
     }
 
     private func aim(_ target: SCNVector3, _ height: CGFloat, _ back: CGFloat, _ dt: Double) {
+        if holdView { applyCamera(); return }
         let v: (CGFloat, CGFloat) = [(1, 1), (0.45, 0.8), (1.8, 0.6), (0.35, 1.7)][view]
         let k = CGFloat(1 - exp(-dt * 2.4))
         focus = SCNVector3(focus.x + (target.x - focus.x) * k, focus.y + (target.y - focus.y) * k, focus.z + (target.z - focus.z) * k)
@@ -577,9 +579,17 @@ final class Store: ObservableObject {
         pan.y += (dx * sin(yaw) - dy * cos(yaw)) * k
         applyCamera()
     }
-    func resetCamera() {
+    private var holdView = false
+    // 回到跟随镜头
+    func followCamera() {
+        holdView = false
         cineYaw = 0; cineTarget = 0; userZoom = 1; userYaw = 0; userPitch = 0; pan = .zero
-        playing = false
+        if !playing { focus = SCNVector3(-1, 0, 0); camH = 32; camB = 27 }
+        applyCamera()
+    }
+    func resetCamera() {
+        holdView = true
+        cineYaw = 0; cineTarget = 0; userZoom = 1; userYaw = 0; userPitch = 0; pan = .zero
         view = 0
         focus = SCNVector3(-1, 0, 0); camH = 32; camB = 27
         ambience.childNode(withName: "clouds", recursively: false)?.opacity = 1
@@ -621,12 +631,14 @@ final class Store: ObservableObject {
     }
 
     func togglePause() {
+        holdView = false
         if !playing { play(); return }
         paused.toggle()
         if paused { player.stop() } else { player.start(synth) }
     }
 
     func seek(_ to: Double) {
+        holdView = false
         if legs.isEmpty || recording { return }
         trails.joined().forEach { $0.isHidden = true }
         marks.forEach { $0.scale = SCNVector3(0, 0, 0) }

@@ -1,5 +1,6 @@
 import SceneKit
 import AppKit
+import SwiftUI
 
 // 地表实时细节：按底图颜色判断地貌，逐像素绘制，放大不糊
 let terrainDetailShader = """
@@ -213,4 +214,41 @@ func heroBeacon() -> SCNNode {
     root.addChildNode(ring)
     root.addChildNode(top)
     return root
+}
+
+// 城市联想：汉字、全拼、首字母都能搜
+let cityIndex: [(name: String, full: String, short: String)] = DB.cities.keys.map { name in
+    let latin = (name.applyingTransform(.toLatin, reverse: false)?
+        .applyingTransform(.stripDiacritics, reverse: false) ?? "").lowercased()
+    let parts = latin.split(separator: " ")
+    return (name, parts.joined(), String(parts.compactMap { $0.first }))
+}.sorted { $0.full < $1.full }
+
+func citySuggest(_ text: String) -> [String] {
+    let q = text.lowercased().trimmingCharacters(in: .whitespaces)
+    if q.isEmpty || DB.cities[q] != nil { return [] }
+    let first = cityIndex.filter { $0.name.hasPrefix(q) || $0.full.hasPrefix(q) || $0.short.hasPrefix(q) }
+    let rest = cityIndex.filter { c in c.name.contains(q) && !first.contains { $0.name == c.name } }
+    return Array((first + rest).prefix(6).map { $0.name })
+}
+
+struct CityMenu: View {
+    @Binding var city: String
+    var body: some View {
+        Menu {
+            Menu("热门城市") {
+                ForEach("北京 天津 上海 广州 深圳 成都 重庆 西安 杭州 南京 武汉 长沙 昆明 南宁 哈尔滨 拉萨".split(separator: " ").map(String.init), id: \.self) { n in
+                    Button(n) { city = n }
+                }
+            }
+            ForEach(Array(Set(cityIndex.compactMap { $0.full.first })).sorted(), id: \.self) { letter in
+                Menu(String(letter).uppercased()) {
+                    ForEach(cityIndex.filter { $0.full.first == letter }.map { $0.name }, id: \.self) { n in
+                        Button(n) { city = n }
+                    }
+                }
+            }
+        } label: { Image(systemName: "chevron.down.circle") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("从列表选择城市")
+    }
 }

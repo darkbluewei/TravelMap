@@ -15,7 +15,7 @@ final class MapSCNView: SCNView {
         else { store?.zoom(exp(-e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 0.006 : 0.08))) }
     }
     override func magnify(with e: NSEvent) { store?.zoom(1 / max(0.2, 1 + e.magnification)) }
-    override func mouseDown(with e: NSEvent) { if e.clickCount == 2 { store?.resetCamera() } }
+    override func mouseDown(with e: NSEvent) { if e.clickCount == 2 { store?.followCamera() } }
     override func mouseDragged(with e: NSEvent) {
         if e.modifierFlags.contains(.option) { store?.orbit(-e.deltaX, -e.deltaY) }
         else { store?.drag(-e.deltaX, -e.deltaY) }
@@ -69,7 +69,7 @@ struct TransportBar: View {
             Picker("", selection: $s.rate) {
                 Text("0.5×").tag(0.5); Text("1×").tag(1.0); Text("2×").tag(2.0); Text("4×").tag(4.0)
             }.labelsHidden().frame(width: 70)
-            Button { s.resetCamera() } label: { Image(systemName: "scope") }.help("镜头回到跟随（双击地图也可以）")
+            Button { s.followCamera() } label: { Image(systemName: "scope") }.help("镜头回到跟随（双击地图也可以）")
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16).padding(.vertical, 10)
@@ -228,11 +228,12 @@ struct RowView: View {
                 Text("\(index + 1)").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white)
                     .frame(width: 24, height: 24).background(Circle().fill(Theme.gradient))
                 TextField("输入城市", text: $row.c).textFieldStyle(.plain).font(.system(size: 19, weight: .bold))
+                CityMenu(city: $row.c)
                 Button(role: .destructive, action: onDelete) { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.tertiary).help("删除此地点")
             }
-            if !matches.isEmpty {
-                HStack { ForEach(matches, id: \.self) { n in Button(n) { row.c = n }.controlSize(.small) } }
+            if !citySuggest(row.c).isEmpty {
+                HStack(spacing: 6) { ForEach(citySuggest(row.c), id: \.self) { n in Button(n) { row.c = n }.controlSize(.small) } }
             }
             HStack {
                 Button {
