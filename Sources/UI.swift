@@ -93,7 +93,7 @@ struct MapControls: View {
     }
     var body: some View {
         VStack(spacing: 4) {
-            button("location.north.circle.fill", "回正") { s.resetCamera() }
+            button("location.north.circle.fill", "回正") { NotificationCenter.default.post(name: .restartApp, object: nil) }
             Divider().frame(width: 30)
             button("plus", "放大") { s.zoom(0.75) }
             button("minus", "缩小") { s.zoom(1.33) }
@@ -314,7 +314,9 @@ struct LookForm: View {
                     Text("自动").tag(0); Text("春").tag(4); Text("夏").tag(7); Text("秋").tag(10); Text("冬").tag(1)
                 }
                 Slider(value: $s.hour, in: 0...24) { Text("时间") }
-                Toggle("电影运镜（随路程推拉、换机位）", isOn: $s.cinematic)
+                Toggle("电影运镜（随路程推拉）", isOn: $s.cinematic)
+                Toggle("停留时间快进", isOn: $s.fastStay)
+                MusicControl()
                 Picker("视角", selection: $s.view) { Text("默认").tag(0); Text("低角度").tag(1); Text("俯瞰").tag(2); Text("侧面").tag(3) }
             }
             Section("图层") {
@@ -436,9 +438,13 @@ struct ContentView: View {
 
 @main
 struct TravelMapApp: App {
-    @StateObject private var store = Store()
+    @StateObject private var session = Session()
+    private var store: Store { session.store }
     var body: some Scene {
-        WindowGroup { ContentView(s: store) }
+        WindowGroup {
+            ContentView(s: session.store).id(session.generation)
+                .onReceive(NotificationCenter.default.publisher(for: .restartApp)) { _ in session.restart() }
+        }
             .defaultSize(width: 1440, height: 900)
             .commands {
                 CommandGroup(replacing: .newItem) {
@@ -449,7 +455,7 @@ struct TravelMapApp: App {
                 CommandMenu("旅行") {
                     Button("开始旅行") { store.play() }.keyboardShortcut(.return, modifiers: .command)
                     Button("暂停 / 继续") { store.togglePause() }.keyboardShortcut("p")
-                    Button("镜头复位") { store.resetCamera() }.keyboardShortcut("0")
+                    Button("镜头复位") { NotificationCenter.default.post(name: .restartApp, object: nil) }.keyboardShortcut("0")
                     Button("录制视频…") { store.record() }.keyboardShortcut("e", modifiers: [.command, .shift])
                 }
             }

@@ -60,6 +60,13 @@ final class Store: ObservableObject {
     @Published var recording = false
     let synth = Synth()
     private let player = Player()
+    func shutdown() { timer?.invalidate(); playing = false; player.stop() }
+    @Published var fastStay = false
+    // 路上固定算一天，其余天数都是停留
+    private func stayDays(_ k: Int) -> Int {
+        k + 1 < stops.count ? max(0, Int(stops[k + 1].date.timeIntervalSince(stops[k].date) / 86400) - 1) : 0
+    }
+    private func dwellTime(_ k: Int) -> Double { (k == 0 ? 3.6 : 3.2) * stops[k].stay + Double(min(10, stayDays(k))) * 0.4 }
     private var recorder: Recorder?
     private var lastArrived = -1
     private var finished = false
@@ -154,7 +161,7 @@ final class Store: ObservableObject {
         message = ""; stats = ""; stops = r.stops; legs = []; time = 0; heading = 0
         routes.childNodes.forEach { $0.removeFromParentNode() }
         trails = []; marks = []
-        let colors = [0xff5a1f, 0x2d8cff, 0x3fae49, 0xb25cff, 0xff4fa0, 0xffb000]
+        let colors = [0xe8453c, 0x2f6fed, 0x8e44ec, 0x0e9f6e, 0xe91e8c, 0xf28c00]
         for k in 1..<stops.count {
             let s = stops[k]
             let names = [stops[k - 1].city] + s.via + [s.city]
@@ -192,10 +199,13 @@ final class Store: ObservableObject {
             for i in 1..<path.count {
                 if let seg = tube(path[i - 1], path[i], width, hex(colors[(k - 1) % 6])) {
                     seg.geometry?.firstMaterial?.lightingModel = .constant
+                    seg.geometry?.firstMaterial?.emission.contents = NSColor.black
+                    seg.renderingOrder = 17
                     let group = SCNNode()
                     group.addChildNode(seg)
-                    if let edge = tube(path[i - 1], path[i], width * 1.7, .white) {
+                    if let edge = tube(path[i - 1], path[i], width * 1.45, hex(colors[(k - 1) % 6]).blended(withFraction: 0.45, of: .black) ?? .black) {
                         edge.geometry?.firstMaterial?.lightingModel = .constant
+                        edge.renderingOrder = 16
                         edge.position.y -= width * 1.1
                         group.addChildNode(edge)
                     }
@@ -248,7 +258,7 @@ final class Store: ObservableObject {
         var total9 = 0.0
         var times: [Double] = [0]
         for leg in legs {
-            total9 += (leg.from == 0 ? 3.6 : 3.2) * stops[leg.from].stay + leg.walk
+            total9 += dwellTime(leg.from) + leg.walk
             times.append(total9)
         }
         total9 += 9 + 3.4 * stops[stops.count - 1].stay
@@ -264,10 +274,17 @@ final class Store: ObservableObject {
 
     private func tick(_ dt: Double) {
         time += dt
+        if Music.shared.on { player.stop() }
         var t = time
         for (n, leg) in legs.enumerated() {
-            let dwell = (leg.from == 0 ? 3.6 : 3.2) * stops[leg.from].stay
-            if t < dwell { arrive(leg.from, leg.path[0], zoomFactor(leg), dt); return }
+            let dwell = dwellTime(leg.from)
+            if t < dwell {
+                if fastStay { time += dt * 3 }
+                arrive(leg.from, leg.path[0], zoomFactor(leg), dt)
+                let passed = Int(Double(stayDays(leg.from) + 1) * t / dwell)
+                show(stops[leg.from].date.addingTimeInterval(Double(min(stayDays(leg.from), passed)) * 86400))
+                return
+            }
             t -= dwell
             if t < leg.walk {
                 let w = t / leg.walk
@@ -316,7 +333,8 @@ final class Store: ObservableObject {
                 aim(target, height * 0.78, height * 0.66, dt)
                 let from = stops[leg.from], to = stops[leg.to]
                 route = "\(modeIcon[leg.mode] ?? "") \(from.city) → \(to.city)"
-                show(Date(timeInterval: to.date.timeIntervalSince(from.date) * e, since: from.date))
+                let day1 = min(86400, to.date.timeIntervalSince(from.date))
+                show(to.date.addingTimeInterval(-day1 * (1 - Double(e))))
                 if !info.isEmpty { info = "" }
                 if arrival != nil { arrival = nil }
                 if summary != nil { summary = nil }
@@ -516,9 +534,10 @@ final class Store: ObservableObject {
             let age = time - arrivedAt
             let bounce: CGFloat = k == lastArrived && age < 0.6 ? CGFloat(1 + 0.3 * sin(age / 0.6 * .pi)) : 1
             let s = k <= lastArrived ? max(0.01, depth) * 0.056 * bounce : 0
-            m.scale = SCNVector3(s, s, s)
+            m.scale = SCNVector3(min(s, 0.7), min(s, 0.7), min(s, 0.7))
             // 建筑偏在城市旁边，按它脚下的地面高度落地
             if s > 0, m.childNodes.count > 1 {
+                let s = min(s, 0.7)
                 let plinth = m.childNodes[0], model = m.childNodes[1]
                 let dy = (groundY(m.position.x + plinth.position.x * s, m.position.z + plinth.position.z * s) - m.position.y) / s
                 plinth.position.y = dy - 0.04

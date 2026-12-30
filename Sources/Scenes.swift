@@ -46,7 +46,14 @@ float3 o = c * mix(1.0, k, 0.4);
 o = mix(o, float3(dot(o, float3(0.333))), 0.08);
 float2 uv = _surface.diffuseTexcoord;
 float3 tint = mix(float3(0.93, 0.99, 1.04), float3(1.05, 0.99, 0.94), clamp(uv.x * 0.4 + uv.y * 0.6, 0.0, 1.0));
-_output.color.rgb = o * tint * 0.88 + float3(0.07, 0.066, 0.06);
+float3 zone = float3(1.0);
+if (s.b > s.r + 0.05 && s.b > s.g - 0.03) zone = float3(0.66, 0.9, 1.08);
+else if (s.g > s.r + 0.015 && s.g > s.b) zone = float3(0.82, 1.08, 0.76);
+else if (s.r > s.g && s.g > s.b + 0.07) zone = float3(1.1, 0.98, 0.76);
+else if (dot(s, float3(0.333)) > 0.68) zone = float3(1.06, 1.08, 1.14);
+else zone = float3(1.04, 0.9, 0.86);
+float3 v = o * tint * zone * 0.9 + float3(0.035);
+_output.color.rgb = max(mix(float3(dot(v, float3(0.333))), v, 1.18), float3(0.0));
 """
 
 private func picture(_ w: CGFloat, _ h: CGFloat, _ draw: @escaping () -> Void) -> NSImage {
