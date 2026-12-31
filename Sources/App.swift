@@ -742,8 +742,8 @@ final class Store: ObservableObject {
         play()
         if !message.isEmpty { return }
         timer?.invalidate(); player.stop()
-        let sizes = [CGSize(width: 1280, height: 800), CGSize(width: 720, height: 1280),
-                     CGSize(width: 1280, height: 720), CGSize(width: 960, height: 960)]
+        let sizes = [CGSize(width: 1920, height: 1200), CGSize(width: 1080, height: 1920),
+                     CGSize(width: 1920, height: 1080), CGSize(width: 1440, height: 1440)]
         do { recorder = try Recorder(url: url, size: sizes[aspect], scene: scene, camera: camera) }
         catch { message = "无法录制：\(error.localizedDescription)"; return }
         recording = true; tail = 0; message = "正在录制，请稍候…"
@@ -764,8 +764,8 @@ final class Store: ObservableObject {
         if !r.ready { return }
         tick(rate / Double(Recorder.fps))  // 导出视频跟随所选速度
         if finished { tail += 1 }
-        r.append(samples: synth.render(44100 / Recorder.fps), header: "\(route)\n\(date)  \(day)", info: info, stamp: stamp, labels: labels,
-                 mark: watermark.isEmpty ? "地图旅行动画 3D" : watermark)
+        let samples = synth.render(44100 / Recorder.fps)
+        MainActor.assumeIsolated { r.append(samples: samples, store: self) }
         if tail >= 3 * Recorder.fps {
             timer?.invalidate(); recorder = nil
             r.finish { [weak self] ok in

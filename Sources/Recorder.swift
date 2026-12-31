@@ -1,10 +1,14 @@
 import AVFoundation
 import SceneKit
 import AppKit
+import SwiftUI
 
 // 离线逐帧导出 MP4（画面 + 配乐）
 final class Recorder {
     static let fps = 30
+    static let scale: CGFloat = 1.5  // 界面按预览尺寸排版，1.5 倍输出
+    private var hudKey = ""
+    private var hudImage: CGImage?
     let size: CGSize
     private let writer: AVAssetWriter
     private let video: AVAssetWriterInput
@@ -20,7 +24,12 @@ final class Recorder {
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height)])
+            AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: Int(size.width * size.height) * 8]])
         audio = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100,
             AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000])
@@ -56,36 +65,24 @@ final class Recorder {
     func cancel() { writer.cancelWriting() }
     var failed: Bool { writer.status == .failed }
 
-    func append(samples: [Float], header: String, info: String, stamp: String, labels: [MapLabel], mark: String) {
+    @MainActor
+    func append(samples: [Float], store: Store) {
         guard let pool = adaptor.pixelBufferPool else { return }
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
-        guard let pb = buffer else { return }
+        guard let pb = buffer, let space = CGColorSpace(name: CGColorSpace.itur_709) else { return }
         let image = renderer.snapshot(atTime: Double(frame) / Double(Self.fps), with: size, antialiasingMode: .multisampling4X)
         CVPixelBufferLockBaseAddress(pb, [])
+        // 画进 Rec.709 色彩空间，和文件里的色彩标记一致，避免播放时发灰
         if let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: Int(size.width), height: Int(size.height),
-            bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: CGColorSpaceCreateDeviceRGB(),
+            bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: space,
             bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue) {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
             image.draw(in: CGRect(origin: .zero, size: size))
-            if let cam = renderer.pointOfView { drawLabels(labels, camera: cam, size: size, scale: size.height / 800) }
-            let scrim = NSGradient(starting: NSColor.black.withAlphaComponent(0.45), ending: .clear)
-            scrim?.draw(in: CGRect(x: 0, y: 0, width: size.width, height: size.height * 0.16), angle: 90)
-            scrim?.draw(in: CGRect(x: 0, y: size.height * 0.84, width: size.width, height: size.height * 0.16), angle: 270)
-            draw(header, size: 28, at: CGPoint(x: 24, y: size.height * 0.94 - 12), top: true)
-            if !stamp.isEmpty {
-                let c = CGPoint(x: size.width - 110, y: size.height * 0.94 - 110)
-                NSColor.systemRed.setStroke()
-                let ring = NSBezierPath(ovalIn: CGRect(x: c.x - 75, y: c.y - 75, width: 150, height: 150))
-                ring.lineWidth = 4; ring.stroke()
-                let style = NSMutableParagraphStyle(); style.alignment = .center
-                (stamp as NSString).draw(in: CGRect(x: c.x - 70, y: c.y - 42, width: 140, height: 90),
-                    withAttributes: [.font: NSFont.boldSystemFont(ofSize: 22), .foregroundColor: NSColor.systemRed, .paragraphStyle: style])
-            }
-            if !info.isEmpty { draw(info, size: 22, at: CGPoint(x: 24, y: size.height * 0.06 + 40), top: false) }
-            draw(mark, size: 16, at: CGPoint(x: 24, y: 20), top: false)
+            if let cam = renderer.pointOfView { drawLabels(store.labels, camera: cam, size: size, scale: Self.scale) }
             NSGraphicsContext.restoreGraphicsState()
+            if let hud = overlay(store) { ctx.draw(hud, in: CGRect(origin: .zero, size: size)) }
         }
         CVPixelBufferUnlockBaseAddress(pb, [])
         adaptor.append(pb, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(Self.fps)))
@@ -94,15 +91,19 @@ final class Recorder {
         frame += 1
     }
 
-    private func draw(_ text: String, size s: CGFloat, at p: CGPoint, top: Bool) {
-        let a = NSAttributedString(string: text, attributes: [.font: NSFont.boldSystemFont(ofSize: s),
-                                                              .foregroundColor: NSColor.black])
-        let box = a.boundingRect(with: CGSize(width: size.width - 70, height: 500), options: .usesLineFragmentOrigin)
-        let y = top ? p.y - box.height - 12 : p.y
-        NSColor.white.withAlphaComponent(0.85).setFill()
-        NSBezierPath(roundedRect: CGRect(x: p.x - 10, y: y - 6, width: box.width + 20, height: box.height + 12),
-                     xRadius: 22, yRadius: 22).fill()
-        a.draw(with: CGRect(x: p.x, y: y, width: box.width, height: box.height), options: .usesLineFragmentOrigin)
+    // 与预览共用同一套 SwiftUI 界面；内容没变化时复用上一张
+    @MainActor
+    private func overlay(_ s: Store) -> CGImage? {
+        let key = "\(s.route)|\(s.date)|\(s.day)|\(Int(s.progress * 240))|\(s.stamp)|\(s.info)|\(s.summary != nil)|\(s.arrival?.city ?? "")"
+        if key == hudKey, let h = hudImage { return h }
+        let view = ExportOverlay(s: s)
+            .frame(width: size.width / Self.scale, height: size.height / Self.scale)
+            .environment(\.exporting, true)
+            .environment(\.colorScheme, .light)
+        let r = ImageRenderer(content: view)
+        r.scale = Self.scale
+        hudKey = key; hudImage = r.cgImage
+        return hudImage
     }
 
     private func appendAudio(_ s: [Float]) {

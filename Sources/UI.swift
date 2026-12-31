@@ -107,6 +107,7 @@ struct MapControls: View {
 
 struct HUDView: View {
     @ObservedObject var s: Store
+    @Environment(\.exporting) private var exporting
     var body: some View {
         ZStack {
             header.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -122,7 +123,7 @@ struct HUDView: View {
                 if let t = s.summary { summaryCard(t) }
                 else if let a = s.arrival, !s.info.isEmpty { arrivalCard(a) }
             }
-            .padding(.bottom, 76)
+            .padding(.bottom, exporting ? 0 : 76)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .transition(.move(edge: .trailing).combined(with: .opacity))
         }
@@ -376,6 +377,37 @@ struct WorksForm: View {
     }
 }
 
+struct MapShade: View {
+    let style: Int
+    var body: some View {
+        ZStack {
+            // 暗角：把视线收向画面中心
+            RadialGradient(colors: [.clear, Color(red: 0.03, green: 0.07, blue: 0.13).opacity(0.16)],
+                           center: .center, startRadius: 280, endRadius: 900)
+            if style == 1 {
+                Rectangle().strokeBorder(Color(red: 0.36, green: 0.27, blue: 0.18), lineWidth: 12)
+            }
+        }
+    }
+}
+
+// 录制视频用的叠加层：只有用户自己填了水印才显示
+struct ExportOverlay: View {
+    let s: Store
+    var body: some View {
+        ZStack {
+            MapShade(style: s.mapStyle)
+            HUDView(s: s)
+            if !s.watermark.isEmpty {
+                Text(s.watermark).font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 14).padding(.vertical, 8).glass(16)
+                    .padding(22)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
+        }
+    }
+}
+
 struct ContentView: View {
     @ObservedObject var s: Store
     @State private var tab = 0
@@ -420,13 +452,7 @@ struct ContentView: View {
     private var detail: some View {
         ZStack(alignment: .bottom) {
             MapContainer(store: s)
-            // 暗角：把视线收向画面中心
-            RadialGradient(colors: [.clear, Color(red: 0.03, green: 0.07, blue: 0.13).opacity(0.16)],
-                           center: .center, startRadius: 280, endRadius: 900)
-                .allowsHitTesting(false)
-            if s.mapStyle == 1 {
-                Rectangle().strokeBorder(Color(red: 0.36, green: 0.27, blue: 0.18), lineWidth: 12).allowsHitTesting(false)
-            }
+            MapShade(style: s.mapStyle).allowsHitTesting(false)
             HUDView(s: s).allowsHitTesting(false)
             MapControls(s: s).padding(.trailing, 18).padding(.top, 150)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
